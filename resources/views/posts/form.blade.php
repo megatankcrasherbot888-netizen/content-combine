@@ -1,0 +1,322 @@
+@extends('layouts.app')
+
+@section('title', $post->exists ? 'Редактировать пост' : 'Создать пост')
+
+@section('content')
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <h1 class="h3 fw-bold mb-1">{{ $post->exists ? 'Редактирование поста' : 'Новый кросс-пост' }}</h1>
+        <p class="text-muted small mb-0">Единый редактор с проверкой лимитов под каждую выбранную площадку</p>
+    </div>
+    <a href="{{ route('posts.index') }}" class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-arrow-left me-1"></i>К списку постов
+    </a>
+</div>
+
+@if ($channels->isEmpty())
+    <div class="alert alert-warning">
+        <i class="bi bi-exclamation-circle me-1"></i>
+        У вас нет активных каналов. Сначала <a href="{{ route('channels.create') }}" class="alert-link">добавьте канал</a>.
+    </div>
+@endif
+
+<form method="POST"
+      action="{{ $post->exists ? route('posts.update', $post) : route('posts.store') }}"
+      enctype="multipart/form-data">
+    @csrf
+    @if ($post->exists)
+        @method('PUT')
+    @endif
+
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <div class="card mb-4">
+                <div class="card-body p-4">
+                    <div class="mb-3">
+                        <label for="title" class="form-label">Заголовок (опционально, для RSS и WordPress)</label>
+                        <input type="text" name="title" id="title" value="{{ old('title', $post->title) }}" class="form-control" placeholder="Например: Итоги недели в команде">
+                    </div>
+
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label for="bodyInput" class="form-label mb-0">Текст публикации</label>
+                            <span class="badge text-bg-light border" id="totalCharBadge">0 символов</span>
+                        </div>
+                        <textarea name="body" id="bodyInput" rows="8" class="form-control" placeholder="Введите текст поста..." required>{{ old('body', $post->body) }}</textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="mediaInput" class="form-label">Изображения (jpg, png, webp, gif до 10 МБ)</label>
+                        <input type="file" name="media[]" id="mediaInput" class="form-control" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
+                        <div class="form-text">При добавлении фото у Telegram лимит подписи снижается с 4096 до 1024 символов.</div>
+                    </div>
+
+                    @if ($post->exists && $post->media->isNotEmpty())
+                        <div class="mb-3">
+                            <div class="small fw-semibold mb-2">Загруженные изображения в S3:</div>
+                            <div class="d-flex flex-wrap gap-2" id="existingMediaContainer">
+                                @foreach ($post->media as $item)
+                                    <div class="border rounded p-2 bg-light text-center existing-media-card" style="width: 120px;">
+                                        <img src="{{ $mediaUrls[$item->id] }}" alt="{{ $item->original_name }}" class="rounded thumb-preview mb-1">
+                                        <div class="small text-truncate mb-1" title="{{ $item->original_name }}">{{ $item->original_name }}</div>
+                                        <div class="form-check form-check-inline m-0">
+                                            <input class="form-check-input remove-media-checkbox" type="checkbox" name="remove_media[]" value="{{ $item->id }}" id="removeMedia{{ $item->id }}">
+                                            <label class="form-check-label small text-danger" for="removeMedia{{ $item->id }}">Удалить</label>
+                                        </div>
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endif
+
+                    <div id="newMediaPreview" class="d-flex flex-wrap gap-2"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-5">
+            <div class="card mb-4">
+                <div class="card-header bg-white py-3">
+                    <h2 class="h6 fw-bold mb-0"><i class="bi bi-diagram-3 me-2 text-primary"></i>Целевые каналы</h2>
+                </div>
+                <div class="card-body">
+                    @foreach ($channels as $channel)
+                        @php
+                            $meta = $platformsConfig[$channel->platform] ?? ['label' => $channel->platform, 'icon' => 'bi-broadcast', 'badge_class' => 'bg-secondary'];
+                            $checked = in_array($channel->id, $selectedChannelIds);
+                        @endphp
+                        <div class="form-check border rounded p-2 px-3 mb-2 bg-light-subtle">
+                            <input class="form-check-input channel-checkbox ms-0 me-2"
+                                   type="checkbox"
+                                   name="channels[]"
+                                   value="{{ $channel->id }}"
+                                   id="channel_{{ $channel->id }}"
+                                   data-platform="{{ $channel->platform }}"
+                                   data-name="{{ $channel->name }}"
+                                   @checked($checked)>
+                            <label class="form-check-label d-flex align-items-center justify-content-between" for="channel_{{ $channel->id }}">
+                                <span class="fw-semibold">{{ $channel->name }}</span>
+                                <span class="badge {{ $meta['badge_class'] }}">
+                                    <i class="bi {{ $meta['icon'] }} me-1"></i>{{ $meta['label'] }}
+                                </span>
+                            </label>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+
+            <div class="card mb-4">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <h2 class="h6 fw-bold mb-0"><i class="bi bi-speedometer2 me-2 text-primary"></i>Живые лимиты площадок</h2>
+                    <span class="small text-muted" id="mediaCountLabel">Медиа: 0</span>
+                </div>
+                <div class="card-body" id="limitsContainer">
+                    <p class="text-muted small mb-0">Выберите хотя бы один канал, чтобы увидеть лимиты.</p>
+                </div>
+            </div>
+
+            <div class="card mb-4">
+                <div class="card-header bg-white py-3">
+                    <h2 class="h6 fw-bold mb-0"><i class="bi bi-clock me-2 text-primary"></i>Режим и время публикации</h2>
+                </div>
+                <div class="card-body">
+                    @php
+                        $currentMode = old('mode', $post->status === 'scheduled' ? 'scheduled' : 'draft');
+                    @endphp
+                    <div class="btn-group w-100 mb-3" role="group">
+                        <input type="radio" class="btn-check" name="mode" id="modeDraft" value="draft" @checked($currentMode === 'draft')>
+                        <label class="btn btn-outline-secondary" for="modeDraft">
+                            <i class="bi bi-file-earmark me-1"></i>Черновик
+                        </label>
+                        <input type="radio" class="btn-check" name="mode" id="modeScheduled" value="scheduled" @checked($currentMode === 'scheduled')>
+                        <label class="btn btn-outline-primary" for="modeScheduled">
+                            <i class="bi bi-calendar-check me-1"></i>Запланировать
+                        </label>
+                    </div>
+
+                    <div id="scheduleBlock" class="{{ $currentMode === 'scheduled' ? '' : 'd-none' }}">
+                        <label for="scheduled_at" class="form-label">Дата и время публикации</label>
+                        <input type="datetime-local" name="scheduled_at" id="scheduled_at" value="{{ $scheduledAtLocal }}" class="form-control">
+                        <div class="form-text">
+                            <i class="bi bi-globe2 me-1"></i>Время в вашем поясе: <strong>{{ $userTimezone }} ({{ $timezoneOffset }})</strong>. При сохранении переводится в UTC.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-lg w-100" @disabled($channels->isEmpty())>
+                <i class="bi bi-check2-circle me-1"></i>{{ $post->exists ? 'Сохранить изменения' : 'Сохранить пост' }}
+            </button>
+        </div>
+    </div>
+</form>
+@endsection
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const PLATFORMS = @json($platformsConfig);
+
+    const bodyInput = document.getElementById('bodyInput');
+    const totalCharBadge = document.getElementById('totalCharBadge');
+    const mediaInput = document.getElementById('mediaInput');
+    const newMediaPreview = document.getElementById('newMediaPreview');
+    const limitsContainer = document.getElementById('limitsContainer');
+    const mediaCountLabel = document.getElementById('mediaCountLabel');
+    const channelCheckboxes = document.querySelectorAll('.channel-checkbox');
+    const removeMediaCheckboxes = document.querySelectorAll('.remove-media-checkbox');
+    const modeDraft = document.getElementById('modeDraft');
+    const modeScheduled = document.getElementById('modeScheduled');
+    const scheduleBlock = document.getElementById('scheduleBlock');
+    const scheduledInput = document.getElementById('scheduled_at');
+
+    let selectedFiles = [];
+
+    function syncFileInput() {
+        const dt = new DataTransfer();
+        selectedFiles.forEach(file => dt.items.add(file));
+        mediaInput.files = dt.files;
+    }
+
+    function renderNewMediaPreview() {
+        newMediaPreview.innerHTML = '';
+        selectedFiles.forEach((file, index) => {
+            const card = document.createElement('div');
+            card.className = 'border rounded p-2 bg-light text-center position-relative';
+            card.style.width = '120px';
+
+            const img = document.createElement('img');
+            img.className = 'rounded thumb-preview mb-1';
+            img.alt = file.name;
+
+            const reader = new FileReader();
+            reader.onload = e => { img.src = e.target.result; };
+            reader.readAsDataURL(file);
+
+            const name = document.createElement('div');
+            name.className = 'small text-truncate mb-1';
+            name.title = file.name;
+            name.textContent = file.name;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-sm btn-outline-danger py-0 px-2';
+            btn.textContent = 'Убрать';
+            btn.addEventListener('click', () => {
+                selectedFiles.splice(index, 1);
+                syncFileInput();
+                renderNewMediaPreview();
+                updateLimits();
+            });
+
+            card.appendChild(img);
+            card.appendChild(name);
+            card.appendChild(btn);
+            newMediaPreview.appendChild(card);
+        });
+    }
+
+    function countActiveExistingMedia() {
+        let count = 0;
+        removeMediaCheckboxes.forEach(cb => {
+            const card = cb.closest('.existing-media-card');
+            if (cb.checked) {
+                card?.classList.add('opacity-50');
+            } else {
+                card?.classList.remove('opacity-50');
+                count++;
+            }
+        });
+        return count;
+    }
+
+    function updateLimits() {
+        const textLength = bodyInput.value.length;
+        const mediaCount = countActiveExistingMedia() + selectedFiles.length;
+        const hasMedia = mediaCount > 0;
+
+        totalCharBadge.textContent = `${textLength} символов`;
+        mediaCountLabel.textContent = `Медиа: ${mediaCount}`;
+
+        const checked = Array.from(channelCheckboxes).filter(cb => cb.checked);
+        if (checked.length === 0) {
+            limitsContainer.innerHTML = '<p class="text-muted small mb-0">Выберите хотя бы один канал, чтобы увидеть лимиты.</p>';
+            return;
+        }
+
+        limitsContainer.innerHTML = '';
+
+        checked.forEach(cb => {
+            const platform = cb.dataset.platform;
+            const channelName = cb.dataset.name;
+            const rules = PLATFORMS[platform];
+            if (!rules) return;
+
+            const textLimit = hasMedia && rules.max_caption_length
+                ? Number(rules.max_caption_length)
+                : Number(rules.max_text_length);
+            const mediaLimit = Number(rules.max_media);
+
+            const textOver = textLength > textLimit;
+            const mediaOver = mediaCount > mediaLimit;
+            const textWarn = !textOver && textLength >= textLimit * 0.85;
+            const mediaWarn = !mediaOver && mediaCount > 0 && mediaCount === mediaLimit;
+
+            let boxClass = 'border-success-subtle bg-success-subtle text-success-emphasis';
+            let statusIcon = 'bi-check-circle-fill text-success';
+            if (textOver || mediaOver) {
+                boxClass = 'border-danger bg-danger-subtle text-danger-emphasis';
+                statusIcon = 'bi-x-circle-fill text-danger';
+            } else if (textWarn || mediaWarn) {
+                boxClass = 'border-warning bg-warning-subtle text-warning-emphasis';
+                statusIcon = 'bi-exclamation-triangle-fill text-warning';
+            }
+
+            const hints = [];
+            if (platform === 'telegram' && hasMedia) {
+                hints.push('С фото действует лимит подписи 1024 символа вместо 4096.');
+            }
+            if (textOver) {
+                hints.push(`Превышен лимит текста на ${textLength - textLimit} симв. — при адаптации текст будет обрезан.`);
+            }
+            if (mediaOver) {
+                hints.push(`Максимум ${mediaLimit} медиафайлов для ${rules.label}.`);
+            }
+
+            const item = document.createElement('div');
+            item.className = `border rounded p-2 px-3 mb-2 small ${boxClass}`;
+            item.innerHTML = `
+                <div class="d-flex justify-content-between align-items-center fw-semibold">
+                    <span><i class="bi ${statusIcon} me-1"></i>${channelName} (${rules.label})</span>
+                    <span>${textLength} / ${textLimit} симв. · ${mediaCount} / ${mediaLimit} медиа</span>
+                </div>
+                ${hints.length ? `<div class="mt-1">${hints.join(' ')}</div>` : ''}
+            `;
+            limitsContainer.appendChild(item);
+        });
+    }
+
+    function toggleSchedule() {
+        const isScheduled = modeScheduled.checked;
+        scheduleBlock.classList.toggle('d-none', !isScheduled);
+        scheduledInput.required = isScheduled;
+    }
+
+    bodyInput.addEventListener('input', updateLimits);
+    channelCheckboxes.forEach(cb => cb.addEventListener('change', updateLimits));
+    removeMediaCheckboxes.forEach(cb => cb.addEventListener('change', updateLimits));
+
+    mediaInput.addEventListener('change', () => {
+        selectedFiles = Array.from(mediaInput.files);
+        renderNewMediaPreview();
+        updateLimits();
+    });
+
+    modeDraft.addEventListener('change', toggleSchedule);
+    modeScheduled.addEventListener('change', toggleSchedule);
+
+    toggleSchedule();
+    updateLimits();
+});
+</script>
+@endpush
