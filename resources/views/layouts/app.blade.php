@@ -19,13 +19,21 @@
             border: 1px solid rgba(15, 23, 42, 0.08);
             box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
         }
+        .nav-link.active {
+            font-weight: 600;
+        }
+        .thumb-preview {
+            width: 96px;
+            height: 96px;
+            object-fit: cover;
+        }
     </style>
     @stack('styles')
 </head>
 <body>
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom border-secondary-subtle">
-    <div class="container">
-        <a class="navbar-brand d-flex align-items-center gap-2" href="{{ auth()->check() ? route('profile.edit') : route('login') }}">
+<nav class="navbar navbar-expand-xl navbar-dark bg-dark border-bottom border-secondary-subtle">
+    <div class="container-fluid px-3 px-lg-4">
+        <a class="navbar-brand d-flex align-items-center gap-2" href="{{ auth()->check() ? route('posts.index') : route('login') }}">
             <i class="bi bi-broadcast text-primary"></i>
             <span>Контент-комбайн</span>
         </a>
@@ -34,13 +42,45 @@
         </button>
         <div class="collapse navbar-collapse" id="mainNav">
             @auth
-                <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-1">
+                <ul class="navbar-nav me-auto mb-2 mb-xl-0">
+                    <li class="nav-item">
+                        <a class="nav-link {{ request()->routeIs('posts.index', 'posts.show', 'posts.edit') ? 'active' : '' }}" href="{{ route('posts.index') }}">
+                            <i class="bi bi-collection me-1"></i>Посты
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ request()->routeIs('posts.create') ? 'active' : '' }}" href="{{ route('posts.create') }}">
+                            <i class="bi bi-plus-circle me-1"></i>Создать пост
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ request()->routeIs('channels.*') ? 'active' : '' }}" href="{{ route('channels.index') }}">
+                            <i class="bi bi-diagram-3 me-1"></i>Каналы
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ request()->routeIs('calendar.*') ? 'active' : '' }}" href="{{ route('calendar.index') }}">
+                            <i class="bi bi-calendar3 me-1"></i>Календарь
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ request()->routeIs('analytics.*') ? 'active' : '' }}" href="{{ route('analytics.index') }}">
+                            <i class="bi bi-bar-chart-line me-1"></i>Аналитика
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ request()->routeIs('dlq.*') ? 'active' : '' }}" href="{{ route('dlq.index') }}">
+                            <i class="bi bi-exclamation-triangle me-1"></i>Ошибки / DLQ
+                        </a>
+                    </li>
+                </ul>
+                <ul class="navbar-nav ms-auto align-items-xl-center gap-xl-2">
                     <li class="nav-item">
                         <a class="nav-link {{ request()->routeIs('profile.*') ? 'active' : '' }}" href="{{ route('profile.edit') }}">
                             <i class="bi bi-person-gear me-1"></i>Профиль / {{ auth()->user()->timezone }}
                         </a>
                     </li>
-                    <li class="nav-item ms-lg-2">
+                    <li class="nav-item">
                         <form method="POST" action="{{ route('logout') }}" class="d-inline">
                             @csrf
                             <button type="submit" class="btn btn-outline-light btn-sm">

@@ -21,7 +21,7 @@ class AuthAndProfileTest extends TestCase
             'password_confirmation' => 'secret123',
         ]);
 
-        $response->assertRedirect('/profile');
+        $response->assertRedirect('/posts');
         $this->assertAuthenticated();
         $this->assertDatabaseHas('users', [
             'email' => 'newuser@example.com',
@@ -53,7 +53,7 @@ class AuthAndProfileTest extends TestCase
         $this->post('/login', [
             'email' => 'login@example.com',
             'password' => 'password123',
-        ])->assertRedirect('/profile');
+        ])->assertRedirect('/posts');
 
         $this->assertAuthenticatedAs($user);
 

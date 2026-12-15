@@ -1,12 +1,14 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\ChannelController;
+use App\Http\Controllers\PostController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
     return auth()->check()
-        ? redirect()->route('profile.edit')
+        ? redirect()->route('posts.index')
         : redirect()->route('login');
 })->name('home');
 
@@ -19,6 +21,37 @@ Route::middleware('guest')->group(function (): void {
 
 Route::middleware('auth')->group(function (): void {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+
+    Route::resource('channels', ChannelController::class)->except(['show']);
+    Route::resource('posts', PostController::class);
+
+    Route::get('/calendar', function () {
+        return view('stubs.section', [
+            'title' => 'Календарь публикаций',
+            'icon' => 'bi-calendar3',
+            'week' => 'Неделя 2',
+            'description' => 'Здесь появится визуальный календарь отложенных и опубликованных постов по часовому поясу пользователя.',
+        ]);
+    })->name('calendar.index');
+
+    Route::get('/analytics', function () {
+        return view('stubs.section', [
+            'title' => 'Аналитика публикаций',
+            'icon' => 'bi-bar-chart-line',
+            'week' => 'Неделя 3',
+            'description' => 'Здесь будут графики просмотров, реакций, репостов и динамики подписчиков по площадкам.',
+        ]);
+    })->name('analytics.index');
+
+    Route::get('/dlq', function () {
+        return view('stubs.section', [
+            'title' => 'Ошибки и DLQ',
+            'icon' => 'bi-exclamation-triangle',
+            'week' => 'Неделя 3',
+            'description' => 'Здесь будет очередь упавших задач (failed_jobs) с возможностью детального просмотра ошибок и повторной отправки.',
+        ]);
+    })->name('dlq.index');
 });
