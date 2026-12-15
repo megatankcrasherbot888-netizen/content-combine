@@ -36,7 +36,7 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->intended(route('profile.edit'));
+        return redirect()->intended(route('posts.index'));
     }
 
     public function showRegister(TimezoneService $timezoneService): View
@@ -72,7 +72,7 @@ class AuthController extends Controller
         Auth::login($user);
         $request->session()->regenerate();
 
-        return redirect()->route('profile.edit')
+        return redirect()->route('posts.index')
             ->with('status', 'Добро пожаловать! Аккаунт успешно создан.');
     }
 
