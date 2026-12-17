@@ -1,0 +1,341 @@
+<?php
+
+namespace App\Integrations\Publishers;
+
+use App\Integrations\Contracts\PlatformPublisherInterface;
+use App\Integrations\DTO\PostMetricsData;
+use App\Integrations\DTO\PublishResult;
+use App\Integrations\Services\ContentAdaptationService;
+use App\Models\Channel;
+use App\Models\Post;
+use App\Models\PostTarget;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Throwable;
+
+class VkPublisher implements PlatformPublisherInterface
+{
+    private const BASE_URL = 'https://api.vk.com/method';
+
+    public function __construct(
+        private readonly ContentAdaptationService $adaptation
+    ) {}
+
+    public function platform(): string
+    {
+        return 'vk';
+    }
+
+    public function validate(Post $post, Channel $channel): array
+    {
+        $post->loadMissing('media');
+        $errors = [];
+
+        if ($this->resolveToken($channel) === '') {
+            $errors[] = 'Для канала ВКонтакте не указан access_token.';
+        }
+
+        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+        if ($mode === 'wall' && $this->resolveGroupId($channel) === '') {
+            $errors[] = 'Для публикации на стену ВКонтакте требуется числовой ID сообщества.';
+        }
+
+        if ($mode === 'messages' && empty($channel->settings['peer_id'])) {
+            $errors[] = 'Для режима сообщений ВКонтакте необходимо указать peer_id.';
+        }
+
+        $mimes = $post->media->pluck('mime_type')->all();
+
+        return array_merge(
+            $errors,
+            $this->adaptation->validate($post->body, 'vk', $post->media->count(), $mimes)
+        );
+    }
+
+    public function publish(PostTarget $target): PublishResult
+    {
+        $target->loadMissing(['post.media', 'channel']);
+
+        $channel = $target->channel;
+        $post = $target->post;
+        $token = $this->resolveToken($channel);
+
+        if ($token === '') {
+            return PublishResult::fail('Не задан access_token для канала ВКонтакте.');
+        }
+
+        $mediaList = $post->media->take(10)->values();
+        $text = $target->adapted_body
+            ?: $this->adaptation->adaptForPlatform($post->body, 'vk', $mediaList->isNotEmpty());
+        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+
+        try {
+            if ($mode === 'messages') {
+                return $this->publishToMessages($channel, $target, $token, $text, $mediaList);
+            }
+
+            return $this->publishToWall($channel, $token, $text, $mediaList);
+        } catch (RuntimeException $e) {
+            return PublishResult::fail($e->getMessage());
+        } catch (Throwable $e) {
+            return PublishResult::fail('Ошибка подключения к VK API: '.$e->getMessage());
+        }
+    }
+
+    public function fetchMetrics(PostTarget $target): ?PostMetricsData
+    {
+        return null;
+    }
+
+    private function publishToWall(
+        Channel $channel,
+        string $token,
+        string $text,
+        Collection $mediaList
+    ): PublishResult {
+        $groupId = $this->resolveGroupId($channel);
+        if ($groupId === '') {
+            return PublishResult::fail('Не удалось определить числовой ID сообщества ВКонтакте.');
+        }
+
+        $attachments = [];
+        foreach ($mediaList as $media) {
+            $uploadServer = $this->callApi('photos.getWallUploadServer', [
+                'group_id' => $groupId,
+            ], $token);
+
+            if (isset($uploadServer['error'])) {
+                return $this->formatVkError($uploadServer);
+            }
+
+            $uploadUrl = (string) ($uploadServer['response']['upload_url'] ?? '');
+            if ($uploadUrl === '') {
+                return PublishResult::fail('VK API не вернул upload_url для загрузки фото на стену.', $uploadServer);
+            }
+
+            $uploaded = $this->uploadPhotoBytes($uploadUrl, $media->disk, $media->path, $media->original_name);
+
+            $saved = $this->callApi('photos.saveWallPhoto', [
+                'group_id' => $groupId,
+                'photo' => $uploaded['photo'] ?? '',
+                'server' => $uploaded['server'] ?? '',
+                'hash' => $uploaded['hash'] ?? '',
+            ], $token);
+
+            if (isset($saved['error'])) {
+                return $this->formatVkError($saved);
+            }
+
+            $item = $saved['response'][0] ?? null;
+            if (is_array($item) && isset($item['owner_id'], $item['id'])) {
+                $attachments[] = "photo{$item['owner_id']}_{$item['id']}";
+            }
+        }
+
+        $params = [
+            'owner_id' => "-{$groupId}",
+            'from_group' => 1,
+            'message' => $text,
+        ];
+
+        if ($attachments !== []) {
+            $params['attachments'] = implode(',', $attachments);
+        }
+
+        $response = $this->callApi('wall.post', $params, $token);
+        if (isset($response['error'])) {
+            return $this->formatVkError($response);
+        }
+
+        $postId = (string) ($response['response']['post_id'] ?? '');
+
+        return PublishResult::ok(
+            externalPostId: $postId !== '' ? $postId : null,
+            externalUrl: $postId !== '' ? "https://vk.com/wall-{$groupId}_{$postId}" : null,
+            rawResponse: $response,
+        );
+    }
+
+    private function publishToMessages(
+        Channel $channel,
+        PostTarget $target,
+        string $token,
+        string $text,
+        Collection $mediaList
+    ): PublishResult {
+        $peerId = trim((string) ($channel->settings['peer_id'] ?? ''));
+        if ($peerId === '') {
+            return PublishResult::fail('Для режима сообщений VK не указан peer_id в настройках канала.');
+        }
+
+        $attachments = [];
+        foreach ($mediaList as $media) {
+            $uploadServer = $this->callApi('photos.getMessagesUploadServer', [
+                'peer_id' => $peerId,
+            ], $token);
+
+            if (isset($uploadServer['error'])) {
+                return $this->formatVkError($uploadServer);
+            }
+
+            $uploadUrl = (string) ($uploadServer['response']['upload_url'] ?? '');
+            if ($uploadUrl === '') {
+                return PublishResult::fail('VK API не вернул upload_url для фото в сообщения.', $uploadServer);
+            }
+
+            $uploaded = $this->uploadPhotoBytes($uploadUrl, $media->disk, $media->path, $media->original_name);
+
+            $saved = $this->callApi('photos.saveMessagesPhoto', [
+                'photo' => $uploaded['photo'] ?? '',
+                'server' => $uploaded['server'] ?? '',
+                'hash' => $uploaded['hash'] ?? '',
+            ], $token);
+
+            if (isset($saved['error'])) {
+                return $this->formatVkError($saved);
+            }
+
+            $item = $saved['response'][0] ?? null;
+            if (is_array($item) && isset($item['owner_id'], $item['id'])) {
+                $attachments[] = "photo{$item['owner_id']}_{$item['id']}";
+            }
+        }
+
+        $randomId = crc32($target->idempotency_key) & 0x7FFFFFFF;
+        $params = [
+            'peer_id' => $peerId,
+            'message' => $text,
+            'random_id' => $randomId,
+        ];
+
+        if ($attachments !== []) {
+            $params['attachment'] = implode(',', $attachments);
+        }
+
+        $response = $this->callApi('messages.send', $params, $token);
+        if (isset($response['error'])) {
+            return $this->formatVkError($response);
+        }
+
+        $messageId = (string) ($response['response'] ?? '');
+
+        return PublishResult::ok(
+            externalPostId: $messageId !== '' ? $messageId : null,
+            externalUrl: null,
+            rawResponse: $response,
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $params
+     * @return array<string, mixed>
+     */
+    private function callApi(string $method, array $params, string $token): array
+    {
+        $response = $this->http()
+            ->asForm()
+            ->post(self::BASE_URL.'/'.$method, array_merge($params, [
+                'access_token' => $token,
+                'v' => config('services.vk.api_version', '5.199'),
+            ]));
+
+        $json = $response->json();
+
+        if (! is_array($json)) {
+            throw new RuntimeException("VK API вернул некорректный ответ (HTTP {$response->status()}).");
+        }
+
+        return $json;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function uploadPhotoBytes(string $uploadUrl, string $disk, string $path, string $originalName): array
+    {
+        $bytes = Storage::disk($disk)->get($path);
+        if ($bytes === null) {
+            throw new RuntimeException("Медиафайл {$path} не найден в хранилище.");
+        }
+
+        $response = $this->http()
+            ->attach('photo', $bytes, $originalName)
+            ->post($uploadUrl);
+
+        $json = $response->json();
+        if (! $response->successful() || ! is_array($json)) {
+            throw new RuntimeException("Не удалось загрузить фото на сервер VK (HTTP {$response->status()}).");
+        }
+
+        return $json;
+    }
+
+    /**
+     * @param  array<string, mixed>  $response
+     */
+    private function formatVkError(array $response): PublishResult
+    {
+        $code = (int) ($response['error']['error_code'] ?? 0);
+        $msg = (string) ($response['error']['error_msg'] ?? 'Неизвестная ошибка VK API');
+        $message = "VK API ошибка #{$code}: {$msg}";
+
+        if ($code === 27) {
+            $message .= ' (Для wall.post требуется user-токен, либо переключите канал в режим messages для ключа сообщества).';
+        }
+
+        return PublishResult::fail($message, $response);
+    }
+
+    private function resolveToken(Channel $channel): string
+    {
+        $token = $channel->credentials['access_token'] ?? null;
+
+        if (! is_string($token) || trim($token) === '') {
+            $token = config('services.vk.access_token');
+        }
+
+        return is_string($token) ? trim($token) : '';
+    }
+
+    private function resolveGroupId(Channel $channel): string
+    {
+        $raw = trim((string) $channel->external_id);
+        $cleaned = preg_replace('/^(club|public|-)+/i', '', $raw) ?? $raw;
+
+        if ($cleaned === '' || ! ctype_digit($cleaned)) {
+            $fallback = trim((string) ($channel->credentials['group_id'] ?? ''));
+            $cleaned = preg_replace('/^(club|public|-)+/i', '', $fallback) ?? $fallback;
+        }
+
+        return ctype_digit($cleaned) ? $cleaned : '';
+    }
+
+    private function http(): PendingRequest
+    {
+        return Http::connectTimeout(5)
+            ->timeout(10)
+            ->retry(
+                3,
+                fn (int $attempt) => $attempt * 1000,
+                function (Throwable $exception): bool {
+                    if ($exception instanceof ConnectionException) {
+                        return true;
+                    }
+
+                    if ($exception instanceof RequestException) {
+                        $status = $exception->response->status();
+
+                        return $status === 429 || $status >= 500;
+                    }
+
+                    return false;
+                },
+                throw: false
+            );
+    }
+}
