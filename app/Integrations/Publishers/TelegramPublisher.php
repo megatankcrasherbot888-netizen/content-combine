@@ -46,7 +46,7 @@ class TelegramPublisher implements PlatformPublisherInterface
 
         return array_merge(
             $errors,
-            $this->adaptation->validate($post->body, 'telegram', $post->media->count(), $mimes)
+            $this->adaptation->validate($post->body, 'telegram', $post->media->count(), $mimes, $post->title)
         );
     }
 
@@ -70,8 +70,8 @@ class TelegramPublisher implements PlatformPublisherInterface
         $mediaList = $post->media->take(10)->values();
         $hasMedia = $mediaList->isNotEmpty();
         $text = $target->adapted_body
-            ?: $this->adaptation->adaptForPlatform($post->body, 'telegram', $hasMedia);
-        $baseUrl = "https://api.telegram.org/bot{$botToken}";
+            ?: $this->adaptation->adaptForPlatform($post->body, 'telegram', $hasMedia, title: $post->title);
+        $baseUrl = $this->apiBaseUrl($botToken);
 
         try {
             if (! $hasMedia) {
@@ -126,7 +126,7 @@ class TelegramPublisher implements PlatformPublisherInterface
                 ]);
             }
         } catch (Throwable $e) {
-            return PublishResult::fail('Ошибка подключения к Telegram API: '.$e->getMessage());
+            return PublishResult::fail($this->maskSecrets('Ошибка подключения к Telegram API: '.$e->getMessage()));
         }
 
         $json = $response->json() ?? [];
@@ -134,7 +134,7 @@ class TelegramPublisher implements PlatformPublisherInterface
         if (($json['ok'] ?? false) !== true) {
             $description = $json['description'] ?? ('HTTP '.$response->status());
 
-            return PublishResult::fail("Telegram API: {$description}", $json);
+            return PublishResult::fail($this->maskSecrets("Telegram API: {$description}"), $json);
         }
 
         $messageId = $mediaList->count() >= 2
@@ -154,9 +154,45 @@ class TelegramPublisher implements PlatformPublisherInterface
         );
     }
 
+    /**
+     * Выполняет проверку бота через getMe.
+     *
+     * @return array<string, mixed>
+     */
+    public function getMe(?string $botToken = null): array
+    {
+        $token = is_string($botToken) && trim($botToken) !== ''
+            ? trim($botToken)
+            : (string) config('services.telegram.bot_token', '');
+
+        if ($token === '') {
+            return ['ok' => false, 'description' => 'Не задан токен Telegram-бота.'];
+        }
+
+        try {
+            $response = $this->http()->get($this->apiBaseUrl($token).'/getMe');
+
+            return $response->json() ?? ['ok' => false, 'description' => 'HTTP '.$response->status()];
+        } catch (Throwable $e) {
+            return ['ok' => false, 'description' => $this->maskSecrets($e->getMessage())];
+        }
+    }
+
     public function fetchMetrics(PostTarget $target): ?PostMetricsData
     {
         return null;
+    }
+
+    public function maskSecrets(string $message): string
+    {
+        return preg_replace('/bot\d+:[A-Za-z0-9_-]+/', 'bot***', $message) ?? $message;
+    }
+
+    private function apiBaseUrl(string $botToken): string
+    {
+        $base = rtrim((string) config('services.telegram.api_base_url', 'https://api.telegram.org'), '/');
+
+        return "{$base}/bot{$botToken}";
     }
 
     private function resolveToken(Channel $channel): string
@@ -173,8 +209,18 @@ class TelegramPublisher implements PlatformPublisherInterface
 
     private function http(): PendingRequest
     {
-        return Http::connectTimeout(5)
-            ->timeout(10)
+        $options = [
+            'force_ip_resolve' => 'v4',
+        ];
+
+        $proxy = config('services.telegram.proxy');
+        if (is_string($proxy) && trim($proxy) !== '') {
+            $options['proxy'] = trim($proxy);
+        }
+
+        return Http::withOptions($options)
+            ->connectTimeout(10)
+            ->timeout(25)
             ->retry(
                 3,
                 fn (int $attempt) => $attempt * 1000,

@@ -38,6 +38,8 @@ return [
     'telegram' => [
         'bot_token' => env('TELEGRAM_BOT_TOKEN'),
         'default_channel' => env('TELEGRAM_DEFAULT_CHANNEL', '@gryaznulki12'),
+        'proxy' => env('TELEGRAM_PROXY'),
+        'api_base_url' => env('TELEGRAM_API_BASE_URL', 'https://api.telegram.org'),
     ],
 
     'vk' => [
