@@ -23,14 +23,15 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
-        $telegramToken = env('TELEGRAM_BOT_TOKEN');
-        $vkToken = env('VK_ACCESS_TOKEN');
+        $telegramToken = config('services.telegram.bot_token');
+        $vkToken = config('services.vk.access_token');
+        $vkGroupId = config('services.vk.group_id', '244256809');
 
         Channel::query()->updateOrCreate(
             [
                 'user_id' => $user->id,
                 'platform' => 'telegram',
-                'external_id' => env('TELEGRAM_DEFAULT_CHANNEL', '@gryaznulki12'),
+                'external_id' => config('services.telegram.default_channel', '@gryaznulki12'),
             ],
             [
                 'name' => 'Telegram Грязнульки',
@@ -44,15 +45,15 @@ class DatabaseSeeder extends Seeder
             [
                 'user_id' => $user->id,
                 'platform' => 'vk',
-                'external_id' => 'club244256809',
+                'external_id' => 'club'.$vkGroupId,
             ],
             [
                 'name' => 'Сообщество ВК',
-                'credentials' => [
-                    'group_id' => env('VK_GROUP_ID', '244256809'),
+                'credentials' => array_filter([
+                    'group_id' => $vkGroupId,
                     'access_token' => $vkToken ?: null,
-                ],
-                'settings' => ['from_group' => true],
+                ], static fn ($value) => $value !== null && $value !== ''),
+                'settings' => ['from_group' => true, 'vk_mode' => 'wall'],
                 'is_active' => true,
             ]
         );
