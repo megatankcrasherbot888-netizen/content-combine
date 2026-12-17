@@ -42,7 +42,7 @@ services:
       context: .
       dockerfile: docker/php/Dockerfile
     container_name: cc_worker
-    command: php artisan queue:work redis --tries=3 --backoff=10,30,60 --timeout=60
+    command: php artisan queue:work redis --queue=publishing,default --tries=3 --backoff=10,30,60 --timeout=60
     volumes:
       - .:/var/www/html
     depends_on:
