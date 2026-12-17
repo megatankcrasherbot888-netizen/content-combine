@@ -6,7 +6,9 @@ use App\Integrations\Services\ContentAdaptationService;
 use App\Models\Channel;
 use App\Models\Post;
 use App\Models\PostMedia;
+use App\Models\PostTarget;
 use App\Services\MediaStorageService;
+use App\Services\PostDispatchService;
 use App\Services\TimezoneService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,13 +23,24 @@ class PostController extends Controller
         MediaStorageService $mediaStorage
     ): View {
         $user = $request->user();
-        $posts = $user->posts()
+        $statusFilter = $request->query('status');
+        $allowedStatuses = ['draft', 'scheduled', 'publishing', 'published', 'partial_failed', 'failed'];
+
+        $query = $user->posts()
             ->with(['media', 'targets.channel'])
-            ->latest()
-            ->paginate(12);
+            ->latest();
+
+        if (is_string($statusFilter) && in_array($statusFilter, $allowedStatuses, true)) {
+            $query->where('status', $statusFilter);
+        } else {
+            $statusFilter = null;
+        }
+
+        $posts = $query->paginate(12)->withQueryString();
 
         return view('posts.index', [
             'posts' => $posts,
+            'currentStatus' => $statusFilter,
             'userTimezone' => $user->timezone,
             'timezoneService' => $timezoneService,
             'mediaStorage' => $mediaStorage,
@@ -56,7 +69,8 @@ class PostController extends Controller
         Request $request,
         TimezoneService $timezoneService,
         MediaStorageService $mediaStorage,
-        ContentAdaptationService $adaptation
+        ContentAdaptationService $adaptation,
+        PostDispatchService $dispatcher
     ): RedirectResponse {
         $user = $request->user();
         $validated = $this->validatePost($request);
@@ -65,12 +79,13 @@ class PostController extends Controller
         $scheduledAtUtc = $validated['mode'] === 'scheduled'
             ? $timezoneService->toUtc($validated['scheduled_at'], $user->timezone)
             : null;
+        $initialStatus = $validated['mode'] === 'scheduled' ? 'scheduled' : 'draft';
 
-        $post = DB::transaction(function () use ($user, $validated, $scheduledAtUtc, $request, $mediaStorage, $channels, $adaptation) {
+        $post = DB::transaction(function () use ($user, $validated, $initialStatus, $scheduledAtUtc, $request, $mediaStorage, $channels, $adaptation) {
             $post = $user->posts()->create([
                 'title' => $validated['title'] ?? null,
                 'body' => $validated['body'],
-                'status' => $validated['mode'],
+                'status' => $initialStatus,
                 'scheduled_at' => $scheduledAtUtc,
             ]);
 
@@ -100,6 +115,13 @@ class PostController extends Controller
 
             return $post;
         });
+
+        if ($validated['mode'] === 'publish_now') {
+            $count = $dispatcher->dispatchPost($post);
+
+            return redirect()->route('posts.show', $post)
+                ->with('status', "Пост сохранён и отправлен в очередь публикаций ({$count}).");
+        }
 
         return redirect()->route('posts.show', $post)
             ->with('status', 'Пост сохранён.');
@@ -167,7 +189,8 @@ class PostController extends Controller
         Post $post,
         TimezoneService $timezoneService,
         MediaStorageService $mediaStorage,
-        ContentAdaptationService $adaptation
+        ContentAdaptationService $adaptation,
+        PostDispatchService $dispatcher
     ): RedirectResponse {
         abort_if($post->user_id !== $request->user()->id, 403);
 
@@ -178,12 +201,13 @@ class PostController extends Controller
         $scheduledAtUtc = $validated['mode'] === 'scheduled'
             ? $timezoneService->toUtc($validated['scheduled_at'], $user->timezone)
             : null;
+        $nextStatus = $validated['mode'] === 'scheduled' ? 'scheduled' : 'draft';
 
-        DB::transaction(function () use ($post, $validated, $scheduledAtUtc, $request, $mediaStorage, $channels, $adaptation) {
+        DB::transaction(function () use ($post, $validated, $nextStatus, $scheduledAtUtc, $request, $mediaStorage, $channels, $adaptation) {
             $post->update([
                 'title' => $validated['title'] ?? null,
                 'body' => $validated['body'],
-                'status' => $validated['mode'],
+                'status' => $nextStatus,
                 'scheduled_at' => $scheduledAtUtc,
             ]);
 
@@ -212,25 +236,83 @@ class PostController extends Controller
             $hasMedia = $post->media()->exists();
             $selectedIds = $channels->pluck('id')->all();
 
-            $post->targets()->whereNotIn('channel_id', $selectedIds)->delete();
+            $post->targets()
+                ->whereNull('external_post_id')
+                ->whereNotIn('channel_id', $selectedIds)
+                ->delete();
 
             foreach ($channels as $channel) {
-                $post->targets()->updateOrCreate(
-                    [
-                        'post_id' => $post->id,
-                        'channel_id' => $channel->id,
-                    ],
-                    [
-                        'status' => 'pending',
-                        'adapted_body' => $adaptation->adaptForPlatform($post->body, $channel->platform, $hasMedia),
-                        'idempotency_key' => $adaptation->makeIdempotencyKey($post->id, $channel->id),
-                    ]
-                );
+                $target = $post->targets()->firstOrNew([
+                    'post_id' => $post->id,
+                    'channel_id' => $channel->id,
+                ]);
+
+                if (! $target->exists) {
+                    $target->status = 'pending';
+                }
+
+                if ($target->status !== 'published' && empty($target->external_post_id)) {
+                    $target->adapted_body = $adaptation->adaptForPlatform($post->body, $channel->platform, $hasMedia);
+                }
+
+                $target->idempotency_key = $adaptation->makeIdempotencyKey($post->id, $channel->id);
+                $target->save();
             }
         });
 
+        if ($validated['mode'] === 'publish_now') {
+            $count = $dispatcher->dispatchPost($post);
+
+            return redirect()->route('posts.show', $post)
+                ->with('status', "Изменения сохранены, отправлено в очередь целей: {$count}.");
+        }
+
         return redirect()->route('posts.show', $post)
             ->with('status', 'Изменения поста сохранены.');
+    }
+
+    public function publishNow(
+        Request $request,
+        Post $post,
+        PostDispatchService $dispatcher
+    ): RedirectResponse {
+        abort_if($post->user_id !== $request->user()->id, 403);
+
+        $count = $dispatcher->dispatchPost($post);
+
+        return redirect()->route('posts.show', $post)
+            ->with('status', $count > 0
+                ? "Пост отправлен на публикацию (целей в очереди: {$count})."
+                : 'Все площадки для этого поста уже опубликованы.');
+    }
+
+    public function retryFailed(
+        Request $request,
+        Post $post,
+        PostDispatchService $dispatcher
+    ): RedirectResponse {
+        abort_if($post->user_id !== $request->user()->id, 403);
+
+        $count = $dispatcher->dispatchPost($post, onlyFailed: true);
+
+        return back()->with('status', $count > 0
+            ? "Поставлено на повторную отправку упавших площадок: {$count} (без дублей)."
+            : 'Упавших площадок для докатки не найдено.');
+    }
+
+    public function retryTarget(
+        Request $request,
+        PostTarget $target,
+        PostDispatchService $dispatcher
+    ): RedirectResponse {
+        $target->loadMissing('post');
+        abort_if($target->post === null || $target->post->user_id !== $request->user()->id, 403);
+
+        $started = $dispatcher->dispatchSingleTarget($target);
+
+        return back()->with('status', $started
+            ? 'Площадка поставлена в очередь на повторную отправку.'
+            : 'Эта площадка уже была опубликована ранее.');
     }
 
     public function destroy(
@@ -261,7 +343,7 @@ class PostController extends Controller
             'body' => ['required', 'string'],
             'channels' => ['required', 'array', 'min:1'],
             'channels.*' => ['integer'],
-            'mode' => ['required', 'in:draft,scheduled'],
+            'mode' => ['required', 'in:draft,scheduled,publish_now'],
             'scheduled_at' => ['required_if:mode,scheduled', 'nullable', 'date'],
             'media' => ['nullable', 'array', 'max:20'],
             'media.*' => ['file', 'mimes:jpg,jpeg,png,webp,gif', 'max:10240'],

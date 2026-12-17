@@ -42,6 +42,7 @@ class ChannelController extends Controller
             'name' => $validated['name'],
             'external_id' => $validated['external_id'],
             'credentials' => $credentials,
+            'settings' => $this->buildSettings($validated['platform'], $request),
             'is_active' => $request->boolean('is_active', true),
         ]);
 
@@ -76,6 +77,7 @@ class ChannelController extends Controller
             'name' => $validated['name'],
             'external_id' => $validated['external_id'],
             'credentials' => $credentials,
+            'settings' => $this->buildSettings($validated['platform'], $request, $channel->settings ?? []),
             'is_active' => $request->boolean('is_active'),
         ]);
 
@@ -110,6 +112,8 @@ class ChannelController extends Controller
             'site_url' => ['nullable', 'url', 'max:255'],
             'username' => ['nullable', 'string', 'max:150'],
             'app_password' => ['nullable', 'string', 'max:255'],
+            'vk_mode' => ['nullable', 'in:wall,messages'],
+            'peer_id' => ['nullable', 'string', 'max:64'],
         ], [
             'platform.in' => 'Выберите поддерживаемую площадку.',
             'name.required' => 'Укажите название канала.',
@@ -139,6 +143,31 @@ class ChannelController extends Controller
             ], static fn ($v) => $v !== null && $v !== '') ?: null,
             default => null,
         };
+    }
+
+    /**
+     * @param  array<string, mixed>  $existing
+     * @return array<string, mixed>|null
+     */
+    private function buildSettings(string $platform, Request $request, array $existing = []): ?array
+    {
+        if ($platform !== 'vk') {
+            return $existing !== [] ? $existing : null;
+        }
+
+        $vkMode = $request->input('vk_mode', $existing['vk_mode'] ?? 'wall');
+        $peerId = trim((string) $request->input('peer_id', ''));
+
+        $settings = [
+            'from_group' => true,
+            'vk_mode' => in_array($vkMode, ['wall', 'messages'], true) ? $vkMode : 'wall',
+        ];
+
+        if ($peerId !== '') {
+            $settings['peer_id'] = $peerId;
+        }
+
+        return $settings;
     }
 
     private function keepOrReplace(mixed $incoming, mixed $previous): ?string
