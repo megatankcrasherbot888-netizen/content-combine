@@ -53,7 +53,7 @@ class VkPublisher implements PlatformPublisherInterface
 
         return array_merge(
             $errors,
-            $this->adaptation->validate($post->body, 'vk', $post->media->count(), $mimes)
+            $this->adaptation->validate($post->body, 'vk', $post->media->count(), $mimes, $post->title)
         );
     }
 
@@ -71,7 +71,7 @@ class VkPublisher implements PlatformPublisherInterface
 
         $mediaList = $post->media->take(10)->values();
         $text = $target->adapted_body
-            ?: $this->adaptation->adaptForPlatform($post->body, 'vk', $mediaList->isNotEmpty());
+            ?: $this->adaptation->adaptForPlatform($post->body, 'vk', $mediaList->isNotEmpty(), title: $post->title);
         $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
 
         try {

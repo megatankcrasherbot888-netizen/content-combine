@@ -108,7 +108,7 @@ class PostController extends Controller
                 $post->targets()->create([
                     'channel_id' => $channel->id,
                     'status' => 'pending',
-                    'adapted_body' => $adaptation->adaptForPlatform($post->body, $channel->platform, $hasMedia),
+                    'adapted_body' => $adaptation->adaptForPlatform($post->body, $channel->platform, $hasMedia, title: $post->title),
                     'idempotency_key' => $adaptation->makeIdempotencyKey($post->id, $channel->id),
                 ]);
             }
@@ -252,7 +252,7 @@ class PostController extends Controller
                 }
 
                 if ($target->status !== 'published' && empty($target->external_post_id)) {
-                    $target->adapted_body = $adaptation->adaptForPlatform($post->body, $channel->platform, $hasMedia);
+                    $target->adapted_body = $adaptation->adaptForPlatform($post->body, $channel->platform, $hasMedia, title: $post->title);
                 }
 
                 $target->idempotency_key = $adaptation->makeIdempotencyKey($post->id, $channel->id);

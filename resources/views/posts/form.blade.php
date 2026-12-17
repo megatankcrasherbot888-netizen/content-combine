@@ -165,6 +165,7 @@
 document.addEventListener('DOMContentLoaded', () => {
     const PLATFORMS = @json($platformsConfig);
 
+    const titleInput = document.getElementById('title');
     const bodyInput = document.getElementById('bodyInput');
     const totalCharBadge = document.getElementById('totalCharBadge');
     const mediaInput = document.getElementById('mediaInput');
@@ -241,6 +242,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateLimits() {
+        const titleVal = titleInput ? titleInput.value.trim() : '';
         const textLength = bodyInput.value.length;
         const mediaCount = countActiveExistingMedia() + selectedFiles.length;
         const hasMedia = mediaCount > 0;
@@ -262,14 +264,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const rules = PLATFORMS[platform];
             if (!rules) return;
 
+            const titleExtra = (titleVal.length > 0 && (platform === 'telegram' || platform === 'vk'))
+                ? (titleVal.length + 2)
+                : 0;
+            const effectiveLength = textLength + titleExtra;
+
             const textLimit = hasMedia && rules.max_caption_length
                 ? Number(rules.max_caption_length)
                 : Number(rules.max_text_length);
             const mediaLimit = Number(rules.max_media);
 
-            const textOver = textLength > textLimit;
+            const textOver = effectiveLength > textLimit;
             const mediaOver = mediaCount > mediaLimit;
-            const textWarn = !textOver && textLength >= textLimit * 0.85;
+            const textWarn = !textOver && effectiveLength >= textLimit * 0.85;
             const mediaWarn = !mediaOver && mediaCount > 0 && mediaCount === mediaLimit;
 
             let boxClass = 'border-success-subtle bg-success-subtle text-success-emphasis';
@@ -283,11 +290,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             const hints = [];
+            if (titleExtra > 0) {
+                hints.push('Учтён заголовок (+2 символа переноса).');
+            }
             if (platform === 'telegram' && hasMedia) {
                 hints.push('С фото действует лимит подписи 1024 символа вместо 4096.');
             }
             if (textOver) {
-                hints.push(`Превышен лимит текста на ${textLength - textLimit} симв. — при адаптации текст будет обрезан.`);
+                hints.push(`Превышен лимит текста на ${effectiveLength - textLimit} симв. — при адаптации текст будет обрезан.`);
             }
             if (mediaOver) {
                 hints.push(`Максимум ${mediaLimit} медиафайлов для ${rules.label}.`);
@@ -298,7 +308,7 @@ document.addEventListener('DOMContentLoaded', () => {
             item.innerHTML = `
                 <div class="d-flex justify-content-between align-items-center fw-semibold">
                     <span><i class="bi ${statusIcon} me-1"></i>${channelName} (${rules.label})</span>
-                    <span>${textLength} / ${textLimit} симв. · ${mediaCount} / ${mediaLimit} медиа</span>
+                    <span>${effectiveLength} / ${textLimit} симв. · ${mediaCount} / ${mediaLimit} медиа</span>
                 </div>
                 ${hints.length ? `<div class="mt-1">${hints.join(' ')}</div>` : ''}
             `;
@@ -313,6 +323,7 @@ document.addEventListener('DOMContentLoaded', () => {
         scheduledInput.required = isScheduled;
     }
 
+    titleInput?.addEventListener('input', updateLimits);
     bodyInput.addEventListener('input', updateLimits);
     channelCheckboxes.forEach(cb => cb.addEventListener('change', updateLimits));
     removeMediaCheckboxes.forEach(cb => cb.addEventListener('change', updateLimits));
