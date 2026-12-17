@@ -46,14 +46,15 @@ class ContentAdaptationService
         string $text,
         string $platform,
         int $mediaCount = 0,
-        array $mediaMimes = []
+        array $mediaMimes = [],
+        ?string $title = null
     ): array {
         $rules = $this->rules($platform);
         $label = (string) ($rules['label'] ?? $platform);
         $hasMedia = $mediaCount > 0;
         $errors = [];
 
-        $adapted = $this->adaptForPlatform($text, $platform, $hasMedia, truncate: false);
+        $adapted = $this->adaptForPlatform($text, $platform, $hasMedia, truncate: false, title: $title);
         $length = mb_strlen($adapted, 'UTF-8');
         $limit = $this->maxLengthFor($platform, $hasMedia);
 
@@ -83,35 +84,39 @@ class ContentAdaptationService
     }
 
     /**
-     * Адаптирует текст под требования площадки и при необходимости обрезает по лимиту.
+     * Адаптирует текст (и заголовок для TG/VK) под требования площадки и при необходимости обрезает по лимиту.
      */
     public function adaptForPlatform(
         string $body,
         string $platform,
         bool $hasMedia,
-        bool $truncate = true
+        bool $truncate = true,
+        ?string $title = null
     ): string {
         $limit = $this->maxLengthFor($platform, $hasMedia);
         $normalized = str_replace(["\r\n", "\r"], "\n", $body);
-
-        $cleaned = match ($platform) {
-            'telegram' => $this->cleanForTelegram($normalized),
-            'vk' => $this->cleanForPlainText($normalized),
-            'rss', 'wordpress' => trim($normalized),
-            default => trim($normalized),
-        };
-
-        if (! $truncate || mb_strlen($cleaned, 'UTF-8') <= $limit) {
-            return $cleaned;
-        }
+        $trimmedTitle = is_string($title) ? trim($title) : '';
 
         if ($platform === 'telegram') {
-            $plain = trim(strip_tags($cleaned));
-            if (mb_strlen($plain, 'UTF-8') <= $limit) {
-                return $plain;
+            return $this->adaptTelegram($normalized, $trimmedTitle, $limit, $truncate);
+        }
+
+        if ($platform === 'vk') {
+            $cleanedBody = $this->cleanForPlainText($normalized);
+            $combined = $trimmedTitle !== ''
+                ? ($cleanedBody !== '' ? "{$trimmedTitle}\n\n{$cleanedBody}" : $trimmedTitle)
+                : $cleanedBody;
+
+            if (! $truncate || mb_strlen($combined, 'UTF-8') <= $limit) {
+                return $combined;
             }
 
-            return $this->truncateWithEllipsis($plain, $limit);
+            return $this->truncateWithEllipsis($combined, $limit);
+        }
+
+        $cleaned = trim($normalized);
+        if (! $truncate || mb_strlen($cleaned, 'UTF-8') <= $limit) {
+            return $cleaned;
         }
 
         return $this->truncateWithEllipsis($cleaned, $limit);
@@ -123,6 +128,49 @@ class ContentAdaptationService
     public function makeIdempotencyKey(int $postId, int $channelId): string
     {
         return hash('sha256', "post:{$postId}:channel:{$channelId}");
+    }
+
+    private function adaptTelegram(string $normalizedBody, string $trimmedTitle, int $limit, bool $truncate): string
+    {
+        $cleanedBody = $this->cleanForTelegram($normalizedBody);
+
+        if ($trimmedTitle === '') {
+            if (! $truncate || mb_strlen($cleanedBody, 'UTF-8') <= $limit) {
+                return $cleanedBody;
+            }
+
+            $plain = trim(strip_tags($cleanedBody));
+            if (mb_strlen($plain, 'UTF-8') <= $limit) {
+                return $plain;
+            }
+
+            return $this->truncateWithEllipsis($plain, $limit);
+        }
+
+        $escapedTitle = htmlspecialchars($trimmedTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $titleBlock = "<b>{$escapedTitle}</b>";
+        $prefix = $cleanedBody !== '' ? "{$titleBlock}\n\n" : $titleBlock;
+        $combined = $prefix.$cleanedBody;
+
+        if (! $truncate || mb_strlen($combined, 'UTF-8') <= $limit) {
+            return $combined;
+        }
+
+        $prefixLen = mb_strlen($prefix, 'UTF-8');
+        if ($prefixLen < $limit - 1 && $cleanedBody !== '') {
+            $remaining = $limit - $prefixLen;
+            $plainBody = trim(strip_tags($cleanedBody));
+
+            if (mb_strlen($plainBody, 'UTF-8') <= $remaining) {
+                return $prefix.$plainBody;
+            }
+
+            return $prefix.$this->truncateWithEllipsis($plainBody, $remaining);
+        }
+
+        $plainCombined = trim(strip_tags($combined));
+
+        return $this->truncateWithEllipsis($plainCombined, $limit);
     }
 
     private function cleanForTelegram(string $text): string

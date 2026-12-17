@@ -68,7 +68,8 @@ class PublishPostTargetJob implements ShouldQueue
             $adaptedBody = $adaptation->adaptForPlatform(
                 $target->post->body,
                 $target->channel->platform,
-                $hasMedia
+                $hasMedia,
+                title: $target->post->title
             );
 
             $target->update([
