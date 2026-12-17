@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\ChannelController;
 use App\Http\Controllers\PostController;
 use App\Http\Controllers\ProfileController;
@@ -31,14 +32,11 @@ Route::middleware('auth')->group(function (): void {
     Route::resource('channels', ChannelController::class)->except(['show']);
     Route::resource('posts', PostController::class);
 
-    Route::get('/calendar', function () {
-        return view('stubs.section', [
-            'title' => 'Календарь публикаций',
-            'icon' => 'bi-calendar3',
-            'week' => 'Неделя 2',
-            'description' => 'Здесь появится визуальный календарь отложенных и опубликованных постов по часовому поясу пользователя.',
-        ]);
-    })->name('calendar.index');
+    Route::post('/posts/{post}/publish-now', [PostController::class, 'publishNow'])->name('posts.publish-now');
+    Route::post('/posts/{post}/retry-failed', [PostController::class, 'retryFailed'])->name('posts.retry-failed');
+    Route::post('/post-targets/{target}/retry', [PostController::class, 'retryTarget'])->name('post-targets.retry');
+
+    Route::get('/calendar', [CalendarController::class, 'index'])->name('calendar.index');
 
     Route::get('/analytics', function () {
         return view('stubs.section', [
