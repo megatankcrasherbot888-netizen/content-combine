@@ -109,7 +109,9 @@ class PostCreationTest extends TestCase
 
         $this->assertSame($adaptation->makeIdempotencyKey($post->id, $tg->id), $tgTarget->idempotency_key);
         $this->assertSame($adaptation->makeIdempotencyKey($post->id, $vk->id), $vkTarget->idempotency_key);
+        $this->assertStringContainsString('<b>Утренний анонс</b>', $tgTarget->adapted_body);
         $this->assertStringContainsString('<b>Екатеринбурга</b>', $tgTarget->adapted_body);
+        $this->assertStringStartsWith('Утренний анонс', $vkTarget->adapted_body);
         $this->assertStringNotContainsString('<b>', $vkTarget->adapted_body);
 
         $this->get(route('posts.show', $post))->assertOk()->assertSee('Утренний анонс');

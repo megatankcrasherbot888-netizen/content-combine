@@ -65,4 +65,30 @@ class ContentAdaptationServiceTest extends TestCase
         $this->assertNotSame($key1, $key3);
         $this->assertSame(64, strlen($key1));
     }
+
+    public function test_prepends_title_for_telegram_and_vk_without_breaking_tags_or_duplicating_in_rss(): void
+    {
+        $service = new ContentAdaptationService();
+
+        $tgAdapted = $service->adaptForPlatform(
+            'Основной текст поста',
+            'telegram',
+            false,
+            true,
+            'Заголовок <script> & Новости'
+        );
+        $this->assertStringStartsWith("<b>Заголовок &lt;script&gt; &amp; Новости</b>\n\nОсновной текст поста", $tgAdapted);
+
+        $longBody = str_repeat('я', 1500);
+        $tgTruncated = $service->adaptForPlatform($longBody, 'telegram', true, true, 'Важный заголовок');
+        $this->assertLessThanOrEqual(1024, mb_strlen($tgTruncated, 'UTF-8'));
+        $this->assertStringStartsWith("<b>Важный заголовок</b>\n\n", $tgTruncated);
+        $this->assertStringEndsWith('…', $tgTruncated);
+
+        $vkAdapted = $service->adaptForPlatform('Текст для ВК', 'vk', false, true, 'Заголовок ВК');
+        $this->assertSame("Заголовок ВК\n\nТекст для ВК", $vkAdapted);
+
+        $rssAdapted = $service->adaptForPlatform('<p>Текст RSS</p>', 'rss', false, true, 'Заголовок RSS');
+        $this->assertSame('<p>Текст RSS</p>', $rssAdapted);
+    }
 }

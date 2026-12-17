@@ -12,6 +12,7 @@ use App\Models\PostMedia;
 use App\Models\PostTarget;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -188,6 +189,68 @@ class TelegramAndRssPublisherTest extends TestCase
         $res = app(TelegramPublisher::class)->publish($target);
         $this->assertFalse($res->success);
         $this->assertStringContainsString('chat not found', (string) $res->errorMessage);
+    }
+
+    public function test_telegram_publisher_uses_proxy_custom_base_url_and_masks_bot_token_in_errors(): void
+    {
+        config([
+            'services.telegram.proxy' => 'http://vpn-proxy:10809',
+            'services.telegram.api_base_url' => 'https://tg-mirror.example.org',
+        ]);
+
+        $user = $this->createUser();
+        $channel = Channel::create([
+            'user_id' => $user->id,
+            'platform' => 'telegram',
+            'name' => 'ТГ Прокси',
+            'external_id' => '@gryaznulki12',
+            'credentials' => ['bot_token' => '123456:SECRET_BOT_TOKEN_XYZ'],
+            'is_active' => true,
+        ]);
+
+        $post = Post::create([
+            'user_id' => $user->id,
+            'title' => 'Заголовок через прокси',
+            'body' => 'Текст поста',
+            'status' => 'publishing',
+        ]);
+        $target = PostTarget::create([
+            'post_id' => $post->id,
+            'channel_id' => $channel->id,
+            'status' => 'queued',
+            'idempotency_key' => 'k-proxy',
+        ]);
+
+        $capturedOptions = [];
+        $capturedUrl = null;
+
+        Http::fake(function (Request $request, array $options) use (&$capturedOptions, &$capturedUrl) {
+            $capturedOptions = $options;
+            $capturedUrl = $request->url();
+
+            return Http::response([
+                'ok' => true,
+                'result' => ['message_id' => 909],
+            ], 200);
+        });
+
+        $ok = app(TelegramPublisher::class)->publish($target);
+        $this->assertTrue($ok->success);
+        $this->assertSame('http://vpn-proxy:10809', $capturedOptions['proxy'] ?? null);
+        $this->assertSame('v4', $capturedOptions['force_ip_resolve'] ?? null);
+        $this->assertSame('https://tg-mirror.example.org/bot123456:SECRET_BOT_TOKEN_XYZ/sendMessage', $capturedUrl);
+        Http::assertSent(fn (Request $req) => str_contains((string) $req['text'], '<b>Заголовок через прокси</b>'));
+
+        // Проверка маскировки токена при исключении cURL / сети
+        Http::clearResolvedInstances();
+        Http::fake(function (): void {
+            throw new ConnectionException('cURL error 28: Failed to connect to https://tg-mirror.example.org/bot123456:SECRET_BOT_TOKEN_XYZ/sendMessage');
+        });
+
+        $fail = app(TelegramPublisher::class)->publish($target);
+        $this->assertFalse($fail->success);
+        $this->assertStringContainsString('bot***', (string) $fail->errorMessage);
+        $this->assertStringNotContainsString('SECRET_BOT_TOKEN_XYZ', (string) $fail->errorMessage);
     }
 
     public function test_wordpress_publisher_uploads_featured_media_and_handles_errors(): void
