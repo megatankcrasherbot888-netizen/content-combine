@@ -132,6 +132,14 @@
                         <label class="btn btn-outline-primary" for="modeScheduled">
                             <i class="bi bi-calendar-check me-1"></i>Запланировать
                         </label>
+                        <input type="radio" class="btn-check" name="mode" id="modePublishNow" value="publish_now" @checked($currentMode === 'publish_now')>
+                        <label class="btn btn-outline-success" for="modePublishNow">
+                            <i class="bi bi-send me-1"></i>Опубликовать сейчас
+                        </label>
+                    </div>
+
+                    <div id="publishNowHint" class="alert alert-success py-2 px-3 small {{ $currentMode === 'publish_now' ? '' : 'd-none' }}">
+                        <i class="bi bi-lightning-charge me-1"></i>Пост сразу попадёт в очередь Redis и отправится во все выбранные каналы.
                     </div>
 
                     <div id="scheduleBlock" class="{{ $currentMode === 'scheduled' ? '' : 'd-none' }}">
@@ -167,6 +175,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const removeMediaCheckboxes = document.querySelectorAll('.remove-media-checkbox');
     const modeDraft = document.getElementById('modeDraft');
     const modeScheduled = document.getElementById('modeScheduled');
+    const modePublishNow = document.getElementById('modePublishNow');
+    const publishNowHint = document.getElementById('publishNowHint');
     const scheduleBlock = document.getElementById('scheduleBlock');
     const scheduledInput = document.getElementById('scheduled_at');
 
@@ -299,6 +309,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function toggleSchedule() {
         const isScheduled = modeScheduled.checked;
         scheduleBlock.classList.toggle('d-none', !isScheduled);
+        publishNowHint?.classList.toggle('d-none', !modePublishNow.checked);
         scheduledInput.required = isScheduled;
     }
 
@@ -314,6 +325,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     modeDraft.addEventListener('change', toggleSchedule);
     modeScheduled.addEventListener('change', toggleSchedule);
+    modePublishNow.addEventListener('change', toggleSchedule);
 
     toggleSchedule();
     updateLimits();

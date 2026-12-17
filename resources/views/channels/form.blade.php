@@ -55,13 +55,33 @@
                     <div id="creds-vk" class="platform-creds border rounded p-3 bg-light mb-3 d-none">
                         <h2 class="h6 fw-bold mb-3"><i class="bi bi-people-fill me-1 text-primary"></i>Учётные данные ВКонтакте</h2>
                         <div class="mb-3">
+                            <label for="vk_mode" class="form-label">Режим публикации ВК</label>
+                            @php
+                                $vkMode = old('vk_mode', $channel->settings['vk_mode'] ?? 'wall');
+                            @endphp
+                            <select name="vk_mode" id="vk_mode" class="form-select">
+                                <option value="wall" @selected($vkMode === 'wall')>Стена сообщества (wall)</option>
+                                <option value="messages" @selected($vkMode === 'messages')>Сообщения сообщества (ключ группы)</option>
+                            </select>
+                            <div class="form-text">
+                                Для стены нужен user-токен, а с обычным ключом сообщества работает режим «Сообщения сообщества».
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="peer_id" class="form-label">peer_id для режима сообщений (опционально)</label>
+                            <input type="text" name="peer_id" id="peer_id" value="{{ old('peer_id', $channel->settings['peer_id'] ?? '') }}" class="form-control" placeholder="Например: 2000000001 или ID получателя">
+                            <div class="form-text">
+                                Указывается, если выбран режим «Сообщения сообщества» (ID беседы или пользователя, написавшего сообществу).
+                            </div>
+                        </div>
+                        <div class="mb-3">
                             <label for="group_id" class="form-label">ID сообщества (число без club)</label>
                             <input type="text" name="group_id" id="group_id" value="{{ old('group_id', $maskedCredentials['group_id'] ?? '') }}" class="form-control" placeholder="244256809">
                         </div>
                         <div class="mb-0">
-                            <label for="access_token" class="form-label">Access Token сообщества</label>
+                            <label for="access_token" class="form-label">Access Token</label>
                             <input type="password" name="access_token" id="access_token" class="form-control" autocomplete="new-password"
-                                placeholder="{{ isset($maskedCredentials['access_token']) ? 'Текущий: '.$maskedCredentials['access_token'].' (оставьте пустым, чтобы не менять)' : 'Токен доступа сообщества ВК' }}">
+                                placeholder="{{ isset($maskedCredentials['access_token']) ? 'Текущий: '.$maskedCredentials['access_token'].' (оставьте пустым, чтобы не менять)' : 'Токен доступа ВК' }}">
                         </div>
                     </div>
 

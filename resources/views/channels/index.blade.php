@@ -54,13 +54,22 @@
                                 @if ($channel->platform === 'telegram')
                                     Токен: <code>{{ \App\Http\Controllers\ChannelController::maskToken($creds['bot_token'] ?? null) }}</code>
                                 @elseif ($channel->platform === 'vk')
-                                    Группа: <code>{{ $creds['group_id'] ?? 'не задана' }}</code>,
+                                    @php
+                                        $vkMode = $channel->settings['vk_mode'] ?? 'wall';
+                                    @endphp
+                                    <span class="badge text-bg-light border me-1">
+                                        {{ $vkMode === 'messages' ? 'Сообщения (messages)' : 'Стена (wall)' }}
+                                    </span>
+                                    Группа: <code>{{ $creds['group_id'] ?? $channel->external_id }}</code>,
                                     токен: <code>{{ \App\Http\Controllers\ChannelController::maskToken($creds['access_token'] ?? null) }}</code>
                                 @elseif ($channel->platform === 'wordpress')
                                     URL: <code>{{ $creds['site_url'] ?? 'не задан' }}</code>,
                                     пароль: <code>{{ \App\Http\Controllers\ChannelController::maskToken($creds['app_password'] ?? null) }}</code>
                                 @else
-                                    <span>Не требуются</span>
+                                    <a href="{{ route('rss.feed', ['slug' => $channel->external_id]) }}" target="_blank" rel="noopener" class="text-decoration-none">
+                                        <i class="bi bi-rss me-1 text-warning"></i>/rss/{{ $channel->external_id }}
+                                        <i class="bi bi-box-arrow-up-right ms-1 small"></i>
+                                    </a>
                                 @endif
                             </td>
                             <td>

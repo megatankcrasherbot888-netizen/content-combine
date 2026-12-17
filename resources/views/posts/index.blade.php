@@ -3,7 +3,7 @@
 @section('title', 'Посты — Контент-комбайн')
 
 @section('content')
-<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
         <h1 class="h3 fw-bold mb-1">Посты</h1>
         <p class="text-muted small mb-0">
@@ -13,6 +13,26 @@
     <a href="{{ route('posts.create') }}" class="btn btn-primary">
         <i class="bi bi-plus-lg me-1"></i>Создать пост
     </a>
+</div>
+
+@php
+    $filterItems = [
+        null => 'Все',
+        'draft' => 'Черновики',
+        'scheduled' => 'Запланированы',
+        'publishing' => 'Публикуются',
+        'published' => 'Опубликованы',
+        'partial_failed' => 'Частичный сбой',
+        'failed' => 'Ошибка',
+    ];
+@endphp
+<div class="d-flex flex-wrap gap-1 mb-4">
+    @foreach ($filterItems as $statusKey => $statusLabel)
+        <a href="{{ $statusKey ? route('posts.index', ['status' => $statusKey]) : route('posts.index') }}"
+           class="btn btn-sm {{ $currentStatus === $statusKey ? 'btn-dark' : 'btn-outline-secondary' }}">
+            {{ $statusLabel }}
+        </a>
+    @endforeach
 </div>
 
 @if ($posts->isEmpty())
