@@ -35,4 +35,16 @@ return [
         ],
     ],
 
+    'telegram' => [
+        'bot_token' => env('TELEGRAM_BOT_TOKEN'),
+        'default_channel' => env('TELEGRAM_DEFAULT_CHANNEL', '@gryaznulki12'),
+    ],
+
+    'vk' => [
+        'app_id' => env('VK_APP_ID'),
+        'group_id' => env('VK_GROUP_ID'),
+        'access_token' => env('VK_ACCESS_TOKEN'),
+        'api_version' => env('VK_API_VERSION', '5.199'),
+    ],
+
 ];

@@ -4,7 +4,10 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChannelController;
 use App\Http\Controllers\PostController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RssFeedController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/rss/{slug}', [RssFeedController::class, 'show'])->name('rss.feed');
 
 Route::get('/', function () {
     return auth()->check()
