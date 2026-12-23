@@ -152,7 +152,7 @@
                                     @endif
                                 </td>
                                 <td class="small">{{ $target->attempts }}</td>
-                                <td class="small" style="min-width: 220px;">
+                                <td class="small">
                                     @if ($target->external_url)
                                         <a href="{{ $target->external_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-success">
                                             <i class="bi bi-box-arrow-up-right me-1"></i>Открыть пост
@@ -168,9 +168,7 @@
                                     @endif
 
                                     @if (! $target->external_url && ! $target->external_post_id && ! $target->last_error)
-                                        <span class="text-muted text-truncate d-inline-block" style="max-width: 220px;" title="{{ $target->adapted_body }}">
-                                            {{ $target->adapted_body }}
-                                        </span>
+                                        <span class="text-muted">—</span>
                                     @endif
                                 </td>
                                 <td class="text-end">

@@ -65,8 +65,8 @@
                             <td class="small text-muted">
                                 {{ $timezoneService->formatForUser($job->failed_at, $userTimezone, 'd.m.Y H:i:s') }}
                             </td>
-                            <td class="small" style="max-width: 420px;">
-                                <div class="text-danger fw-semibold mb-1">{{ \Illuminate\Support\Str::limit($job->error_summary, 160) }}</div>
+                            <td class="small" style="max-width: 290px;">
+                                <div class="text-danger fw-semibold mb-1">{{ \Illuminate\Support\Str::limit($job->error_summary, 140) }}</div>
                                 <details>
                                     <summary class="text-muted" style="cursor: pointer;">Показать стек-трейс</summary>
                                     <pre class="bg-light border rounded p-2 mt-2 mb-0 small" style="max-height: 220px; overflow: auto; white-space: pre-wrap;">{{ $job->exception }}</pre>
