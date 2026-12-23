@@ -2,12 +2,46 @@
 
 namespace App\Services;
 
+use App\Integrations\Services\ContentAdaptationService;
 use App\Jobs\PublishPostTargetJob;
+use App\Jobs\UpdatePublishedTargetJob;
 use App\Models\Post;
 use App\Models\PostTarget;
 
 class PostDispatchService
 {
+    /**
+     * Пересчитывает adapted_body для опубликованных целей и ставит обновление текста на площадках в очередь.
+     */
+    public function dispatchPublishedUpdates(Post $post): int
+    {
+        $post->loadMissing(['media', 'targets.channel']);
+        $hasMedia = $post->media->isNotEmpty();
+        $adaptation = app(ContentAdaptationService::class);
+
+        $count = 0;
+        foreach ($post->targets as $target) {
+            if ($target->channel === null) {
+                continue;
+            }
+
+            $target->adapted_body = $adaptation->adaptForPlatform(
+                $post->body,
+                $target->channel->platform,
+                $hasMedia,
+                title: $post->title
+            );
+            $target->save();
+
+            if ($target->status === 'published' && ! empty($target->external_post_id)) {
+                UpdatePublishedTargetJob::dispatch($target->id)->onQueue('publishing');
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
     /**
      * Ставит в очередь публикации цели поста и возвращает число отправленных задач.
      */

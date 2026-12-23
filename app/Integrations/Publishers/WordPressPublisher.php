@@ -120,6 +120,56 @@ class WordPressPublisher implements PlatformPublisherInterface
         );
     }
 
+    public function update(PostTarget $target): PublishResult
+    {
+        $target->loadMissing(['post.media', 'channel']);
+
+        $externalPostId = trim((string) $target->external_post_id);
+        if ($externalPostId === '') {
+            return PublishResult::fail('Невозможно обновить пост в WordPress: отсутствует external_post_id.');
+        }
+
+        $channel = $target->channel;
+        $post = $target->post;
+        $creds = $channel->credentials ?? [];
+
+        $siteUrl = rtrim((string) ($creds['site_url'] ?? ''), '/');
+        $username = (string) ($creds['username'] ?? '');
+        $appPassword = (string) ($creds['app_password'] ?? '');
+
+        if ($siteUrl === '' || $username === '' || $appPassword === '') {
+            return PublishResult::fail('Не заданы учётные данные WordPress (site_url, username, app_password).');
+        }
+
+        $body = $target->adapted_body
+            ?: $this->adaptation->adaptForPlatform($post->body, 'wordpress', $post->media->isNotEmpty());
+        $title = $post->title ?: Str::limit(trim(strip_tags($body)), 80);
+
+        try {
+            $response = $this->http($username, $appPassword)
+                ->post("{$siteUrl}/wp-json/wp/v2/posts/{$externalPostId}", [
+                    'title' => $title,
+                    'content' => $body,
+                ]);
+        } catch (Throwable $e) {
+            return PublishResult::fail('Ошибка подключения к WordPress API: '.$e->getMessage());
+        }
+
+        $json = $response->json() ?? [];
+
+        if (! $response->successful()) {
+            $msg = $json['message'] ?? ('HTTP '.$response->status());
+
+            return PublishResult::fail("WordPress API: {$msg}", $json);
+        }
+
+        return PublishResult::ok(
+            externalPostId: isset($json['id']) ? (string) $json['id'] : $externalPostId,
+            externalUrl: $json['link'] ?? $target->external_url,
+            rawResponse: $json,
+        );
+    }
+
     public function fetchMetrics(PostTarget $target): ?PostMetricsData
     {
         return new PostMetricsData(

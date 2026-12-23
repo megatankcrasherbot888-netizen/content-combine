@@ -13,7 +13,12 @@
     </a>
 </div>
 
-@if ($channels->isEmpty())
+@if ($isPublishedEdit ?? false)
+    <div class="alert alert-info">
+        <i class="bi bi-info-circle me-1"></i>
+        Пост уже опубликован на части или всех площадках. Вы можете изменить <strong>заголовок</strong> и <strong>текст / подпись</strong> — изменения отправятся в очередь обновления на опубликованных площадках. Загрузка/удаление медиа и состав каналов заблокированы, чтобы не нарушать существующие публикации.
+    </div>
+@elseif ($channels->isEmpty())
     <div class="alert alert-warning">
         <i class="bi bi-exclamation-circle me-1"></i>
         У вас нет активных каналов. Сначала <a href="{{ route('channels.create') }}" class="alert-link">добавьте канал</a>.
@@ -46,23 +51,34 @@
                     </div>
 
                     <div class="mb-3">
-                        <label for="mediaInput" class="form-label">Изображения (jpg, png, webp, gif до 10 МБ)</label>
-                        <input type="file" name="media[]" id="mediaInput" class="form-control" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
-                        <div class="form-text">При добавлении фото у Telegram лимит подписи снижается с 4096 до 1024 символов.</div>
+                        <label for="mediaInput" class="form-label">Изображения и GIF (до 10 МБ)</label>
+                        <input type="file" name="media[]" id="mediaInput" class="form-control" accept="image/jpeg,image/png,image/webp,image/gif,.gif" multiple @disabled($isPublishedEdit ?? false)>
+                        <div class="form-text">Поддерживаются JPG, PNG, WebP и анимированные GIF (до 10 МБ). При добавлении фото или GIF у Telegram лимит подписи снижается с 4096 до 1024 символов.</div>
                     </div>
 
                     @if ($post->exists && $post->media->isNotEmpty())
                         <div class="mb-3">
-                            <div class="small fw-semibold mb-2">Загруженные изображения в S3:</div>
+                            <div class="small fw-semibold mb-2">Загруженные медиафайлы в S3:</div>
                             <div class="d-flex flex-wrap gap-2" id="existingMediaContainer">
                                 @foreach ($post->media as $item)
-                                    <div class="border rounded p-2 bg-light text-center existing-media-card" style="width: 120px;">
+                                    @php
+                                        $isGif = strtolower((string) $item->mime_type) === 'image/gif'
+                                            || strtolower(pathinfo((string) $item->original_name, PATHINFO_EXTENSION)) === 'gif';
+                                    @endphp
+                                    <div class="border rounded p-2 bg-light text-center existing-media-card position-relative" style="width: 120px;">
+                                        @if ($isGif)
+                                            <span class="badge text-bg-dark position-absolute top-0 end-0 m-1" style="font-size: 0.65rem;">GIF</span>
+                                        @endif
                                         <img src="{{ $mediaUrls[$item->id] }}" alt="{{ $item->original_name }}" class="rounded thumb-preview mb-1">
                                         <div class="small text-truncate mb-1" title="{{ $item->original_name }}">{{ $item->original_name }}</div>
-                                        <div class="form-check form-check-inline m-0">
-                                            <input class="form-check-input remove-media-checkbox" type="checkbox" name="remove_media[]" value="{{ $item->id }}" id="removeMedia{{ $item->id }}">
-                                            <label class="form-check-label small text-danger" for="removeMedia{{ $item->id }}">Удалить</label>
-                                        </div>
+                                        @if (! ($isPublishedEdit ?? false))
+                                            <div class="form-check form-check-inline m-0">
+                                                <input class="form-check-input remove-media-checkbox" type="checkbox" name="remove_media[]" value="{{ $item->id }}" id="removeMedia{{ $item->id }}">
+                                                <label class="form-check-label small text-danger" for="removeMedia{{ $item->id }}">Удалить</label>
+                                            </div>
+                                        @else
+                                            <span class="badge text-bg-secondary" style="font-size: 0.65rem;">Закреплено</span>
+                                        @endif
                                     </div>
                                 @endforeach
                             </div>
@@ -93,7 +109,8 @@
                                    id="channel_{{ $channel->id }}"
                                    data-platform="{{ $channel->platform }}"
                                    data-name="{{ $channel->name }}"
-                                   @checked($checked)>
+                                   @checked($checked)
+                                   @disabled($isPublishedEdit ?? false)>
                             <label class="form-check-label d-flex align-items-center justify-content-between" for="channel_{{ $channel->id }}">
                                 <span class="fw-semibold">{{ $channel->name }}</span>
                                 <span class="badge {{ $meta['badge_class'] }}">
@@ -115,45 +132,47 @@
                 </div>
             </div>
 
-            <div class="card mb-4">
-                <div class="card-header bg-white py-3">
-                    <h2 class="h6 fw-bold mb-0"><i class="bi bi-clock me-2 text-primary"></i>Режим и время публикации</h2>
-                </div>
-                <div class="card-body">
-                    @php
-                        $currentMode = old('mode', $post->status === 'scheduled' ? 'scheduled' : 'draft');
-                    @endphp
-                    <div class="btn-group w-100 mb-3" role="group">
-                        <input type="radio" class="btn-check" name="mode" id="modeDraft" value="draft" @checked($currentMode === 'draft')>
-                        <label class="btn btn-outline-secondary" for="modeDraft">
-                            <i class="bi bi-file-earmark me-1"></i>Черновик
-                        </label>
-                        <input type="radio" class="btn-check" name="mode" id="modeScheduled" value="scheduled" @checked($currentMode === 'scheduled')>
-                        <label class="btn btn-outline-primary" for="modeScheduled">
-                            <i class="bi bi-calendar-check me-1"></i>Запланировать
-                        </label>
-                        <input type="radio" class="btn-check" name="mode" id="modePublishNow" value="publish_now" @checked($currentMode === 'publish_now')>
-                        <label class="btn btn-outline-success" for="modePublishNow">
-                            <i class="bi bi-send me-1"></i>Опубликовать сейчас
-                        </label>
+            @if (! ($isPublishedEdit ?? false))
+                <div class="card mb-4">
+                    <div class="card-header bg-white py-3">
+                        <h2 class="h6 fw-bold mb-0"><i class="bi bi-clock me-2 text-primary"></i>Режим и время публикации</h2>
                     </div>
+                    <div class="card-body">
+                        @php
+                            $currentMode = old('mode', $post->status === 'scheduled' ? 'scheduled' : 'draft');
+                        @endphp
+                        <div class="btn-group w-100 mb-3" role="group">
+                            <input type="radio" class="btn-check" name="mode" id="modeDraft" value="draft" @checked($currentMode === 'draft')>
+                            <label class="btn btn-outline-secondary" for="modeDraft">
+                                <i class="bi bi-file-earmark me-1"></i>Черновик
+                            </label>
+                            <input type="radio" class="btn-check" name="mode" id="modeScheduled" value="scheduled" @checked($currentMode === 'scheduled')>
+                            <label class="btn btn-outline-primary" for="modeScheduled">
+                                <i class="bi bi-calendar-check me-1"></i>Запланировать
+                            </label>
+                            <input type="radio" class="btn-check" name="mode" id="modePublishNow" value="publish_now" @checked($currentMode === 'publish_now')>
+                            <label class="btn btn-outline-success" for="modePublishNow">
+                                <i class="bi bi-send me-1"></i>Опубликовать сейчас
+                            </label>
+                        </div>
 
-                    <div id="publishNowHint" class="alert alert-success py-2 px-3 small {{ $currentMode === 'publish_now' ? '' : 'd-none' }}">
-                        <i class="bi bi-lightning-charge me-1"></i>Пост сразу попадёт в очередь Redis и отправится во все выбранные каналы.
-                    </div>
+                        <div id="publishNowHint" class="alert alert-success py-2 px-3 small {{ $currentMode === 'publish_now' ? '' : 'd-none' }}">
+                            <i class="bi bi-lightning-charge me-1"></i>Пост сразу попадёт в очередь Redis и отправится во все выбранные каналы.
+                        </div>
 
-                    <div id="scheduleBlock" class="{{ $currentMode === 'scheduled' ? '' : 'd-none' }}">
-                        <label for="scheduled_at" class="form-label">Дата и время публикации</label>
-                        <input type="datetime-local" name="scheduled_at" id="scheduled_at" value="{{ $scheduledAtLocal }}" class="form-control">
-                        <div class="form-text">
-                            <i class="bi bi-globe2 me-1"></i>Время в вашем поясе: <strong>{{ $userTimezone }} ({{ $timezoneOffset }})</strong>. При сохранении переводится в UTC.
+                        <div id="scheduleBlock" class="{{ $currentMode === 'scheduled' ? '' : 'd-none' }}">
+                            <label for="scheduled_at" class="form-label">Дата и время публикации</label>
+                            <input type="datetime-local" name="scheduled_at" id="scheduled_at" value="{{ $scheduledAtLocal }}" class="form-control">
+                            <div class="form-text">
+                                <i class="bi bi-globe2 me-1"></i>Время в вашем поясе: <strong>{{ $userTimezone }} ({{ $timezoneOffset }})</strong>. При сохранении переводится в UTC.
+                            </div>
                         </div>
                     </div>
                 </div>
-            </div>
+            @endif
 
-            <button type="submit" class="btn btn-primary btn-lg w-100" @disabled($channels->isEmpty())>
-                <i class="bi bi-check2-circle me-1"></i>{{ $post->exists ? 'Сохранить изменения' : 'Сохранить пост' }}
+            <button type="submit" class="btn btn-primary btn-lg w-100" @disabled(! ($isPublishedEdit ?? false) && $channels->isEmpty())>
+                <i class="bi bi-check2-circle me-1"></i>{{ ($isPublishedEdit ?? false) ? 'Сохранить и обновить на площадках' : ($post->exists ? 'Сохранить изменения' : 'Сохранить пост') }}
             </button>
         </div>
     </div>
@@ -228,6 +247,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function countActiveExistingMedia() {
+        const existingCards = document.querySelectorAll('.existing-media-card');
+        if (removeMediaCheckboxes.length === 0) {
+            return existingCards.length;
+        }
         let count = 0;
         removeMediaCheckboxes.forEach(cb => {
             const card = cb.closest('.existing-media-card');
@@ -317,6 +340,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function toggleSchedule() {
+        if (!modeScheduled || !modePublishNow || !scheduleBlock || !scheduledInput) return;
         const isScheduled = modeScheduled.checked;
         scheduleBlock.classList.toggle('d-none', !isScheduled);
         publishNowHint?.classList.toggle('d-none', !modePublishNow.checked);
@@ -328,15 +352,15 @@ document.addEventListener('DOMContentLoaded', () => {
     channelCheckboxes.forEach(cb => cb.addEventListener('change', updateLimits));
     removeMediaCheckboxes.forEach(cb => cb.addEventListener('change', updateLimits));
 
-    mediaInput.addEventListener('change', () => {
+    mediaInput?.addEventListener('change', () => {
         selectedFiles = Array.from(mediaInput.files);
         renderNewMediaPreview();
         updateLimits();
     });
 
-    modeDraft.addEventListener('change', toggleSchedule);
-    modeScheduled.addEventListener('change', toggleSchedule);
-    modePublishNow.addEventListener('change', toggleSchedule);
+    modeDraft?.addEventListener('change', toggleSchedule);
+    modeScheduled?.addEventListener('change', toggleSchedule);
+    modePublishNow?.addEventListener('change', toggleSchedule);
 
     toggleSchedule();
     updateLimits();
