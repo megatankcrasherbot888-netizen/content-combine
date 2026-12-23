@@ -76,6 +76,16 @@
                 </ul>
                 <ul class="navbar-nav ms-auto align-items-xl-center gap-xl-2">
                     <li class="nav-item">
+                        <a class="nav-link" href="{{ route('api.documentation') }}" target="_blank" rel="noopener">
+                            <i class="bi bi-braces me-1"></i>Swagger API
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link {{ request()->routeIs('health.*') ? 'active' : '' }}" href="{{ route('health.index') }}">
+                            <i class="bi bi-activity me-1"></i>Health
+                        </a>
+                    </li>
+                    <li class="nav-item">
                         <a class="nav-link {{ request()->routeIs('profile.*') ? 'active' : '' }}" href="{{ route('profile.edit') }}">
                             <i class="bi bi-person-gear me-1"></i>Профиль / {{ auth()->user()->timezone }}
                         </a>
