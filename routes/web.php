@@ -1,8 +1,10 @@
 <?php
 
+use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\ChannelController;
+use App\Http\Controllers\DlqController;
 use App\Http\Controllers\HealthController;
 use App\Http\Controllers\PostController;
 use App\Http\Controllers\ProfileController;
@@ -40,21 +42,12 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('/calendar', [CalendarController::class, 'index'])->name('calendar.index');
 
-    Route::get('/analytics', function () {
-        return view('stubs.section', [
-            'title' => 'Аналитика публикаций',
-            'icon' => 'bi-bar-chart-line',
-            'week' => 'Неделя 3',
-            'description' => 'Здесь будут графики просмотров, реакций, репостов и динамики подписчиков по площадкам.',
-        ]);
-    })->name('analytics.index');
+    Route::get('/analytics', [AnalyticsController::class, 'index'])->name('analytics.index');
+    Route::post('/analytics/collect', [AnalyticsController::class, 'collect'])->name('analytics.collect');
 
-    Route::get('/dlq', function () {
-        return view('stubs.section', [
-            'title' => 'Ошибки и DLQ',
-            'icon' => 'bi-exclamation-triangle',
-            'week' => 'Неделя 3',
-            'description' => 'Здесь будет очередь упавших задач (failed_jobs) с возможностью детального просмотра ошибок и повторной отправки.',
-        ]);
-    })->name('dlq.index');
+    Route::get('/dlq', [DlqController::class, 'index'])->name('dlq.index');
+    Route::post('/dlq/retry-all', [DlqController::class, 'retryAll'])->name('dlq.retry-all');
+    Route::delete('/dlq/flush', [DlqController::class, 'flush'])->name('dlq.flush');
+    Route::post('/dlq/{uuid}/retry', [DlqController::class, 'retry'])->name('dlq.retry');
+    Route::delete('/dlq/{uuid}', [DlqController::class, 'destroy'])->name('dlq.destroy');
 });
