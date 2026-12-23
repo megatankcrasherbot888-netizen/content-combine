@@ -80,8 +80,13 @@ class RssFeedController extends Controller
             $item->appendChild($description);
 
             foreach ($post->media as $media) {
+                $enclosureUrl = $mediaStorage->url($media->path, $media->disk);
+                if (str_starts_with($enclosureUrl, '/')) {
+                    $enclosureUrl = url($enclosureUrl);
+                }
+
                 $enclosure = $dom->createElement('enclosure');
-                $enclosure->setAttribute('url', $mediaStorage->url($media->path, $media->disk));
+                $enclosure->setAttribute('url', $enclosureUrl);
                 $enclosure->setAttribute('length', (string) $media->size);
                 $enclosure->setAttribute('type', $media->mime_type);
                 $item->appendChild($enclosure);

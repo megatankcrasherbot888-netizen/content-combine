@@ -73,9 +73,13 @@ class MediaStorageService
 
         if ($disk === 's3') {
             $publicBaseUrl = config('filesystems.disks.s3.url');
-            if (is_string($publicBaseUrl) && $publicBaseUrl !== '') {
-                return rtrim($publicBaseUrl, '/').'/'.$cleanPath;
+            $trimmedBase = is_string($publicBaseUrl) ? rtrim(trim($publicBaseUrl), '/') : '';
+
+            if ($trimmedBase === '' || $trimmedBase === '/media') {
+                return '/media/'.$cleanPath;
             }
+
+            return $trimmedBase.'/'.$cleanPath;
         }
 
         return Storage::disk($disk)->url($cleanPath);
