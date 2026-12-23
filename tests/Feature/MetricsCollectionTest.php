@@ -225,6 +225,47 @@ class MetricsCollectionTest extends TestCase
         $this->assertSame(0, $rssMetrics->views);
     }
 
+    public function test_telegram_fetch_metrics_falls_back_to_direct_when_proxy_fails(): void
+    {
+        config(['services.telegram.proxy' => 'http://dead-proxy:10809']);
+
+        $user = $this->createUser();
+        $channel = Channel::create([
+            'user_id' => $user->id,
+            'platform' => 'telegram',
+            'name' => 'ТГ Fallback',
+            'external_id' => '@gryaznulki12',
+            'credentials' => ['bot_token' => '123456:TEST_TOKEN'],
+            'is_active' => true,
+        ]);
+        $post = Post::create(['user_id' => $user->id, 'body' => 'Пост TG', 'status' => 'published']);
+        $target = PostTarget::create([
+            'post_id' => $post->id,
+            'channel_id' => $channel->id,
+            'status' => 'published',
+            'external_post_id' => '99',
+            'published_at' => now('UTC'),
+            'idempotency_key' => 'm-tg-fb',
+        ]);
+
+        Http::fake(function (\Illuminate\Http\Client\Request $request, array $options) {
+            if (! empty($options['proxy'])) {
+                throw new \Illuminate\Http\Client\ConnectionException('Connection reset by peer');
+            }
+
+            if (str_contains($request->url(), 'getChatMemberCount')) {
+                return Http::response(['ok' => true, 'result' => 77], 200);
+            }
+
+            return Http::response('<span class="tgme_widget_message_views">321</span>', 200);
+        });
+
+        $metrics = app(TelegramPublisher::class)->fetchMetrics($target);
+        $this->assertNotNull($metrics);
+        $this->assertSame(321, $metrics->views);
+        $this->assertSame(77, $metrics->subscribersCount);
+    }
+
     private function createUser(): User
     {
         return User::create([

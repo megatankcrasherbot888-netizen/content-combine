@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\CollectPostMetricsJob;
 use App\Models\Channel;
 use App\Models\Post;
 use App\Models\PostMetric;
@@ -11,6 +12,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -65,12 +67,17 @@ class AnalyticsAndDlqTest extends TestCase
             ->assertSee('300')
             ->assertSee('60'); // 45 + 10 + 5
 
+        Queue::fake();
+
+        $this->post('/analytics/collect')->assertRedirect();
+        Queue::assertPushed(CollectPostMetricsJob::class, fn (CollectPostMetricsJob $job) => $job->postTargetId === $target->id);
+
         Http::fake([
             'https://api.telegram.org/bot*/getChatMemberCount*' => Http::response(['ok' => true, 'result' => 310], 200),
             'https://t.me/gryaznulki12/55*' => Http::response('<span class="tgme_widget_message_views">1.4K</span>', 200),
         ]);
 
-        $this->post('/analytics/collect')->assertRedirect();
+        $this->post('/analytics/collect?sync=1')->assertRedirect();
         $this->assertDatabaseHas('post_metrics', [
             'post_target_id' => $target->id,
             'views' => 1400,
