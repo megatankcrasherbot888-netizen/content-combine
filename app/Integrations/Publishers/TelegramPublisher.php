@@ -81,67 +81,175 @@ class TelegramPublisher implements PlatformPublisherInterface
                     'text' => $text,
                     'parse_mode' => 'HTML',
                 ]);
-            } elseif ($mediaList->count() === 1) {
-                $media = $mediaList->first();
-                $bytes = Storage::disk($media->disk)->get($media->path);
-                if ($bytes === null) {
-                    return PublishResult::fail("Медиафайл {$media->path} не найден в хранилище.");
+                $json = $response->json() ?? [];
+
+                if (($json['ok'] ?? false) !== true) {
+                    $description = $json['description'] ?? ('HTTP '.$response->status());
+
+                    return PublishResult::fail($this->maskSecrets("Telegram API: {$description}"), $json);
                 }
 
-                $response = $this->http()
-                    ->attach('photo', $bytes, $media->original_name)
-                    ->post("{$baseUrl}/sendPhoto", [
-                        'chat_id' => $chatId,
-                        'caption' => $text,
-                        'parse_mode' => 'HTML',
-                    ]);
-            } else {
-                $request = $this->http();
-                $payload = [];
-
-                foreach ($mediaList as $index => $media) {
-                    $bytes = Storage::disk($media->disk)->get($media->path);
-                    if ($bytes === null) {
-                        return PublishResult::fail("Медиафайл {$media->path} не найден в хранилище.");
-                    }
-
-                    $field = "photo_{$index}";
-                    $request = $request->attach($field, $bytes, $media->original_name);
-
-                    $item = [
-                        'type' => 'photo',
-                        'media' => "attach://{$field}",
-                    ];
-
-                    if ($index === 0 && $text !== '') {
-                        $item['caption'] = $text;
-                        $item['parse_mode'] = 'HTML';
-                    }
-
-                    $payload[] = $item;
-                }
-
-                $response = $request->post("{$baseUrl}/sendMediaGroup", [
-                    'chat_id' => $chatId,
-                    'media' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
-                ]);
+                return $this->buildSuccessResult($chatId, (string) ($json['result']['message_id'] ?? ''), $json);
             }
+
+            $gifs = $mediaList->filter(fn ($media) => $this->isGif($media))->values();
+            $photos = $mediaList->reject(fn ($media) => $this->isGif($media))->values();
+
+            if ($gifs->isEmpty()) {
+                return $this->sendPhotos($baseUrl, $chatId, $photos, $text);
+            }
+
+            if ($photos->isNotEmpty()) {
+                $primary = $this->sendPhotos($baseUrl, $chatId, $photos, $text);
+                if (! $primary->success) {
+                    return $primary;
+                }
+
+                foreach ($gifs as $gif) {
+                    $gifResult = $this->sendAnimation($baseUrl, $chatId, $gif, '');
+                    if (! $gifResult->success) {
+                        Log::warning('Не удалось отправить дополнительный GIF в Telegram после основного поста', [
+                            'post_target_id' => $target->id,
+                            'media_id' => $gif->id,
+                            'error' => $gifResult->errorMessage,
+                        ]);
+                    }
+                }
+
+                return $primary;
+            }
+
+            // Все вложения — GIF (1 или несколько): первый отправляем с подписью, остальные без
+            $primary = $this->sendAnimation($baseUrl, $chatId, $gifs->first(), $text);
+            if (! $primary->success) {
+                return $primary;
+            }
+
+            foreach ($gifs->slice(1) as $gif) {
+                $gifResult = $this->sendAnimation($baseUrl, $chatId, $gif, '');
+                if (! $gifResult->success) {
+                    Log::warning('Не удалось отправить дополнительный GIF в Telegram', [
+                        'post_target_id' => $target->id,
+                        'media_id' => $gif->id,
+                        'error' => $gifResult->errorMessage,
+                    ]);
+                }
+            }
+
+            return $primary;
         } catch (Throwable $e) {
             return PublishResult::fail($this->maskSecrets('Ошибка подключения к Telegram API: '.$e->getMessage()));
         }
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, \App\Models\PostMedia>  $photos
+     */
+    private function sendPhotos(string $baseUrl, string $chatId, $photos, string $caption): PublishResult
+    {
+        if ($photos->count() === 1) {
+            $media = $photos->first();
+            $bytes = Storage::disk($media->disk)->get($media->path);
+            if ($bytes === null) {
+                return PublishResult::fail("Медиафайл {$media->path} не найден в хранилище.");
+            }
+
+            $params = [
+                'chat_id' => $chatId,
+                'parse_mode' => 'HTML',
+            ];
+            if ($caption !== '') {
+                $params['caption'] = $caption;
+            }
+
+            $response = $this->http()
+                ->attach('photo', $bytes, $media->original_name)
+                ->post("{$baseUrl}/sendPhoto", $params);
+
+            $json = $response->json() ?? [];
+            if (($json['ok'] ?? false) !== true) {
+                $description = $json['description'] ?? ('HTTP '.$response->status());
+
+                return PublishResult::fail($this->maskSecrets("Telegram API: {$description}"), $json);
+            }
+
+            return $this->buildSuccessResult($chatId, (string) ($json['result']['message_id'] ?? ''), $json);
+        }
+
+        $request = $this->http();
+        $payload = [];
+
+        foreach ($photos as $index => $media) {
+            $bytes = Storage::disk($media->disk)->get($media->path);
+            if ($bytes === null) {
+                return PublishResult::fail("Медиафайл {$media->path} не найден в хранилище.");
+            }
+
+            $field = "photo_{$index}";
+            $request = $request->attach($field, $bytes, $media->original_name);
+
+            $item = [
+                'type' => 'photo',
+                'media' => "attach://{$field}",
+            ];
+
+            if ($index === 0 && $caption !== '') {
+                $item['caption'] = $caption;
+                $item['parse_mode'] = 'HTML';
+            }
+
+            $payload[] = $item;
+        }
+
+        $response = $request->post("{$baseUrl}/sendMediaGroup", [
+            'chat_id' => $chatId,
+            'media' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+        ]);
 
         $json = $response->json() ?? [];
-
         if (($json['ok'] ?? false) !== true) {
             $description = $json['description'] ?? ('HTTP '.$response->status());
 
             return PublishResult::fail($this->maskSecrets("Telegram API: {$description}"), $json);
         }
 
-        $messageId = $mediaList->count() >= 2
-            ? (string) ($json['result'][0]['message_id'] ?? '')
-            : (string) ($json['result']['message_id'] ?? '');
+        return $this->buildSuccessResult($chatId, (string) ($json['result'][0]['message_id'] ?? ''), $json);
+    }
 
+    private function sendAnimation(string $baseUrl, string $chatId, $media, string $caption): PublishResult
+    {
+        $bytes = Storage::disk($media->disk)->get($media->path);
+        if ($bytes === null) {
+            return PublishResult::fail("Медиафайл {$media->path} не найден в хранилище.");
+        }
+
+        $params = [
+            'chat_id' => $chatId,
+            'parse_mode' => 'HTML',
+        ];
+        if ($caption !== '') {
+            $params['caption'] = $caption;
+        }
+
+        $response = $this->http()
+            ->attach('animation', $bytes, $media->original_name)
+            ->post("{$baseUrl}/sendAnimation", $params);
+
+        $json = $response->json() ?? [];
+        if (($json['ok'] ?? false) !== true) {
+            $description = $json['description'] ?? ('HTTP '.$response->status());
+
+            return PublishResult::fail($this->maskSecrets("Telegram API: {$description}"), $json);
+        }
+
+        return $this->buildSuccessResult($chatId, (string) ($json['result']['message_id'] ?? ''), $json);
+    }
+
+    /**
+     * @param  array<string, mixed>  $rawResponse
+     */
+    private function buildSuccessResult(string $chatId, string $messageId, array $rawResponse): PublishResult
+    {
         $externalUrl = null;
         if ($messageId !== '' && str_starts_with($chatId, '@')) {
             $username = ltrim($chatId, '@');
@@ -151,8 +259,20 @@ class TelegramPublisher implements PlatformPublisherInterface
         return PublishResult::ok(
             externalPostId: $messageId !== '' ? $messageId : null,
             externalUrl: $externalUrl,
-            rawResponse: $json,
+            rawResponse: $rawResponse,
         );
+    }
+
+    private function isGif($media): bool
+    {
+        if (strtolower((string) ($media->mime_type ?? '')) === 'image/gif') {
+            return true;
+        }
+
+        $origExt = strtolower(pathinfo((string) ($media->original_name ?? ''), PATHINFO_EXTENSION));
+        $pathExt = strtolower(pathinfo((string) ($media->path ?? ''), PATHINFO_EXTENSION));
+
+        return $origExt === 'gif' || $pathExt === 'gif';
     }
 
     /**

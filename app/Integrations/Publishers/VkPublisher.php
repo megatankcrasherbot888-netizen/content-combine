@@ -191,6 +191,39 @@ class VkPublisher implements PlatformPublisherInterface
 
         $attachments = [];
         foreach ($mediaList as $media) {
+            if ($this->isGif($media)) {
+                $uploadServer = $this->callApi('docs.getWallUploadServer', [
+                    'group_id' => $groupId,
+                ], $token);
+
+                if (isset($uploadServer['error'])) {
+                    return $this->formatVkError($uploadServer);
+                }
+
+                $uploadUrl = (string) ($uploadServer['response']['upload_url'] ?? '');
+                if ($uploadUrl === '') {
+                    return PublishResult::fail('VK API не вернул upload_url для загрузки GIF на стену.', $uploadServer);
+                }
+
+                $uploaded = $this->uploadMediaBytes($uploadUrl, 'file', $media->disk, $media->path, $media->original_name);
+
+                $saved = $this->callApi('docs.save', [
+                    'file' => $uploaded['file'] ?? '',
+                    'title' => $media->original_name,
+                ], $token);
+
+                if (isset($saved['error'])) {
+                    return $this->formatVkError($saved);
+                }
+
+                $item = $saved['response']['doc'] ?? $saved['response'][0] ?? null;
+                if (is_array($item) && isset($item['owner_id'], $item['id'])) {
+                    $attachments[] = "doc{$item['owner_id']}_{$item['id']}";
+                }
+
+                continue;
+            }
+
             $uploadServer = $this->callApi('photos.getWallUploadServer', [
                 'group_id' => $groupId,
             ], $token);
@@ -204,7 +237,7 @@ class VkPublisher implements PlatformPublisherInterface
                 return PublishResult::fail('VK API не вернул upload_url для загрузки фото на стену.', $uploadServer);
             }
 
-            $uploaded = $this->uploadPhotoBytes($uploadUrl, $media->disk, $media->path, $media->original_name);
+            $uploaded = $this->uploadMediaBytes($uploadUrl, 'photo', $media->disk, $media->path, $media->original_name);
 
             $saved = $this->callApi('photos.saveWallPhoto', [
                 'group_id' => $groupId,
@@ -261,6 +294,40 @@ class VkPublisher implements PlatformPublisherInterface
 
         $attachments = [];
         foreach ($mediaList as $media) {
+            if ($this->isGif($media)) {
+                $uploadServer = $this->callApi('docs.getMessagesUploadServer', [
+                    'type' => 'doc',
+                    'peer_id' => $peerId,
+                ], $token);
+
+                if (isset($uploadServer['error'])) {
+                    return $this->formatVkError($uploadServer);
+                }
+
+                $uploadUrl = (string) ($uploadServer['response']['upload_url'] ?? '');
+                if ($uploadUrl === '') {
+                    return PublishResult::fail('VK API не вернул upload_url для GIF в сообщения.', $uploadServer);
+                }
+
+                $uploaded = $this->uploadMediaBytes($uploadUrl, 'file', $media->disk, $media->path, $media->original_name);
+
+                $saved = $this->callApi('docs.save', [
+                    'file' => $uploaded['file'] ?? '',
+                    'title' => $media->original_name,
+                ], $token);
+
+                if (isset($saved['error'])) {
+                    return $this->formatVkError($saved);
+                }
+
+                $item = $saved['response']['doc'] ?? $saved['response'][0] ?? null;
+                if (is_array($item) && isset($item['owner_id'], $item['id'])) {
+                    $attachments[] = "doc{$item['owner_id']}_{$item['id']}";
+                }
+
+                continue;
+            }
+
             $uploadServer = $this->callApi('photos.getMessagesUploadServer', [
                 'peer_id' => $peerId,
             ], $token);
@@ -274,7 +341,7 @@ class VkPublisher implements PlatformPublisherInterface
                 return PublishResult::fail('VK API не вернул upload_url для фото в сообщения.', $uploadServer);
             }
 
-            $uploaded = $this->uploadPhotoBytes($uploadUrl, $media->disk, $media->path, $media->original_name);
+            $uploaded = $this->uploadMediaBytes($uploadUrl, 'photo', $media->disk, $media->path, $media->original_name);
 
             $saved = $this->callApi('photos.saveMessagesPhoto', [
                 'photo' => $uploaded['photo'] ?? '',
@@ -342,7 +409,7 @@ class VkPublisher implements PlatformPublisherInterface
     /**
      * @return array<string, mixed>
      */
-    private function uploadPhotoBytes(string $uploadUrl, string $disk, string $path, string $originalName): array
+    private function uploadMediaBytes(string $uploadUrl, string $field, string $disk, string $path, string $originalName): array
     {
         $bytes = Storage::disk($disk)->get($path);
         if ($bytes === null) {
@@ -350,15 +417,27 @@ class VkPublisher implements PlatformPublisherInterface
         }
 
         $response = $this->http()
-            ->attach('photo', $bytes, $originalName)
+            ->attach($field, $bytes, $originalName)
             ->post($uploadUrl);
 
         $json = $response->json();
         if (! $response->successful() || ! is_array($json)) {
-            throw new RuntimeException("Не удалось загрузить фото на сервер VK (HTTP {$response->status()}).");
+            throw new RuntimeException("Не удалось загрузить файл на сервер VK (HTTP {$response->status()}).");
         }
 
         return $json;
+    }
+
+    private function isGif($media): bool
+    {
+        if (strtolower((string) ($media->mime_type ?? '')) === 'image/gif') {
+            return true;
+        }
+
+        $origExt = strtolower(pathinfo((string) ($media->original_name ?? ''), PATHINFO_EXTENSION));
+        $pathExt = strtolower(pathinfo((string) ($media->path ?? ''), PATHINFO_EXTENSION));
+
+        return $origExt === 'gif' || $pathExt === 'gif';
     }
 
     /**
