@@ -41,12 +41,12 @@ class VkPublisher implements PlatformPublisherInterface
             $errors[] = 'Для канала ВКонтакте не указан access_token.';
         }
 
-        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+        $mode = $this->resolveMode($channel);
         if ($mode === 'wall' && $this->resolveGroupId($channel) === '') {
             $errors[] = 'Для публикации на стену ВКонтакте требуется числовой ID сообщества.';
         }
 
-        if ($mode === 'messages' && empty($channel->settings['peer_id'])) {
+        if ($mode === 'messages' && $this->resolvePeerId($channel) === '') {
             $errors[] = 'Для режима сообщений ВКонтакте необходимо указать peer_id.';
         }
 
@@ -73,7 +73,7 @@ class VkPublisher implements PlatformPublisherInterface
         $mediaList = $post->media->take(10)->values();
         $text = $target->adapted_body
             ?: $this->adaptation->adaptForPlatform($post->body, 'vk', $mediaList->isNotEmpty(), title: $post->title);
-        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+        $mode = $this->resolveMode($channel);
 
         try {
             if ($mode === 'messages') {
@@ -82,9 +82,9 @@ class VkPublisher implements PlatformPublisherInterface
 
             return $this->publishToWall($channel, $token, $text, $mediaList);
         } catch (RuntimeException $e) {
-            return PublishResult::fail($e->getMessage());
+            return PublishResult::fail($this->maskSecrets($e->getMessage()));
         } catch (Throwable $e) {
-            return PublishResult::fail('Ошибка подключения к VK API: '.$e->getMessage());
+            return PublishResult::fail($this->maskSecrets('Ошибка подключения к VK API: '.$e->getMessage()));
         }
     }
 
@@ -107,13 +107,13 @@ class VkPublisher implements PlatformPublisherInterface
 
         $text = $target->adapted_body
             ?: $this->adaptation->adaptForPlatform($post->body, 'vk', $post->media->isNotEmpty(), title: $post->title);
-        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+        $mode = $this->resolveMode($channel);
 
         try {
             if ($mode === 'messages') {
-                $peerId = trim((string) ($channel->settings['peer_id'] ?? ''));
+                $peerId = $this->resolvePeerId($channel);
                 if ($peerId === '') {
-                    return PublishResult::fail('Для режима сообщений VK не указан peer_id в настройках канала.');
+                    return PublishResult::fail('Для режима сообщений VK не указан peer_id в настройках канала или VK_PEER_ID.');
                 }
 
                 $response = $this->callApi('messages.edit', [
@@ -154,9 +154,9 @@ class VkPublisher implements PlatformPublisherInterface
                 rawResponse: $response,
             );
         } catch (RuntimeException $e) {
-            return PublishResult::fail($e->getMessage());
+            return PublishResult::fail($this->maskSecrets($e->getMessage()));
         } catch (Throwable $e) {
-            return PublishResult::fail('Ошибка подключения к VK API: '.$e->getMessage());
+            return PublishResult::fail($this->maskSecrets('Ошибка подключения к VK API: '.$e->getMessage()));
         }
     }
 
@@ -204,11 +204,11 @@ class VkPublisher implements PlatformPublisherInterface
         } catch (Throwable $e) {
             Log::warning('Не удалось получить подписчиков VK', [
                 'channel_id' => $channel->id,
-                'error' => $e->getMessage(),
+                'error' => $this->maskSecrets($e->getMessage()),
             ]);
         }
 
-        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+        $mode = $this->resolveMode($channel);
         $externalPostId = trim((string) $target->external_post_id);
 
         if ($mode === 'wall' && $externalPostId !== '' && ctype_digit($externalPostId)) {
@@ -236,7 +236,7 @@ class VkPublisher implements PlatformPublisherInterface
             } catch (Throwable $e) {
                 Log::warning('Не удалось получить метрики поста VK wall.getById', [
                     'post_target_id' => $target->id,
-                    'error' => $e->getMessage(),
+                    'error' => $this->maskSecrets($e->getMessage()),
                 ]);
             }
         }
@@ -359,9 +359,9 @@ class VkPublisher implements PlatformPublisherInterface
         string $text,
         Collection $mediaList
     ): PublishResult {
-        $peerId = trim((string) ($channel->settings['peer_id'] ?? ''));
+        $peerId = $this->resolvePeerId($channel);
         if ($peerId === '') {
-            return PublishResult::fail('Для режима сообщений VK не указан peer_id в настройках канала.');
+            return PublishResult::fail('Для режима сообщений VK не указан peer_id в настройках канала или VK_PEER_ID.');
         }
 
         $attachments = [];
@@ -529,7 +529,36 @@ class VkPublisher implements PlatformPublisherInterface
             $message .= ' (Возможно, истекло окно времени для редактирования записи в VK).';
         }
 
-        return PublishResult::fail($message, $response);
+        return PublishResult::fail($this->maskSecrets($message), $response);
+    }
+
+    public function maskSecrets(string $message): string
+    {
+        $masked = preg_replace('/vk1\.a\.[A-Za-z0-9._-]+/', 'vk1.a.***', $message) ?? $message;
+
+        return preg_replace('/access_token=[^&\s]+/', 'access_token=***', $masked) ?? $masked;
+    }
+
+    private function resolveMode(Channel $channel): string
+    {
+        $mode = $channel->settings['vk_mode'] ?? null;
+
+        if (! is_string($mode) || trim($mode) === '') {
+            $mode = config('services.vk.mode', 'wall');
+        }
+
+        return is_string($mode) && trim($mode) !== '' ? trim($mode) : 'wall';
+    }
+
+    private function resolvePeerId(Channel $channel): string
+    {
+        $peerId = $channel->settings['peer_id'] ?? null;
+
+        if ((! is_string($peerId) && ! is_int($peerId)) || trim((string) $peerId) === '') {
+            $peerId = config('services.vk.peer_id');
+        }
+
+        return (is_string($peerId) || is_int($peerId)) ? trim((string) $peerId) : '';
     }
 
     private function resolveToken(Channel $channel): string

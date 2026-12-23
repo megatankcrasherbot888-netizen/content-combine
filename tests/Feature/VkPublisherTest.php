@@ -206,6 +206,94 @@ class VkPublisherTest extends TestCase
         $this->assertStringContainsString('messages', (string) $result->errorMessage);
     }
 
+    public function test_vk_publisher_falls_back_to_env_config_for_mode_peer_id_and_token(): void
+    {
+        config([
+            'services.vk.access_token' => 'env-fallback-vk-token',
+            'services.vk.mode' => 'messages',
+            'services.vk.peer_id' => '645510221',
+        ]);
+
+        $user = $this->createUser();
+        $channel = Channel::create([
+            'user_id' => $user->id,
+            'platform' => 'vk',
+            'name' => 'Сообщество ВК',
+            'external_id' => 'club244256809',
+            'credentials' => null,
+            'settings' => null,
+            'is_active' => true,
+        ]);
+
+        $post = Post::create([
+            'user_id' => $user->id,
+            'body' => 'Сообщение с настройками из env',
+            'status' => 'publishing',
+        ]);
+        $target = PostTarget::create([
+            'post_id' => $post->id,
+            'channel_id' => $channel->id,
+            'status' => 'queued',
+            'adapted_body' => 'Сообщение с настройками из env',
+            'idempotency_key' => 'vk-env-fallback-key',
+        ]);
+
+        Http::fake([
+            'https://api.vk.com/method/messages.send' => Http::response([
+                'response' => 99456,
+            ], 200),
+        ]);
+
+        $result = app(VkPublisher::class)->publish($target);
+        $this->assertTrue($result->success);
+        $this->assertSame('99456', $result->externalPostId);
+
+        Http::assertSent(function (Request $req): bool {
+            return $req->url() === 'https://api.vk.com/method/messages.send'
+                && (string) $req['peer_id'] === '645510221'
+                && $req['access_token'] === 'env-fallback-vk-token';
+        });
+    }
+
+    public function test_vk_publisher_masks_token_in_connection_errors(): void
+    {
+        $fakeToken = 'vk1.a.TEST_SECRET_VALUE_12345';
+        $user = $this->createUser();
+        $channel = Channel::create([
+            'user_id' => $user->id,
+            'platform' => 'vk',
+            'name' => 'Сообщество ВК',
+            'external_id' => 'club244256809',
+            'credentials' => ['access_token' => $fakeToken],
+            'settings' => ['vk_mode' => 'messages', 'peer_id' => '645510221'],
+            'is_active' => true,
+        ]);
+
+        $post = Post::create([
+            'user_id' => $user->id,
+            'body' => 'Проверка маскировки токена',
+            'status' => 'publishing',
+        ]);
+        $target = PostTarget::create([
+            'post_id' => $post->id,
+            'channel_id' => $channel->id,
+            'status' => 'queued',
+            'adapted_body' => 'Проверка маскировки токена',
+            'idempotency_key' => 'vk-mask-err-key',
+        ]);
+
+        Http::fake([
+            'https://api.vk.com/method/messages.send' => function () use ($fakeToken) {
+                throw new \RuntimeException("cURL error for https://api.vk.com/method/messages.send?access_token={$fakeToken}");
+            },
+        ]);
+
+        $result = app(VkPublisher::class)->publish($target);
+        $this->assertFalse($result->success);
+        $this->assertStringNotContainsString($fakeToken, (string) $result->errorMessage);
+        $this->assertStringContainsString('access_token=***', (string) $result->errorMessage);
+    }
+
     private function createUser(): User
     {
         return User::create([
