@@ -32,6 +32,8 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::post('/profile/tokens', [ProfileController::class, 'storeToken'])->name('profile.tokens.store');
+    Route::delete('/profile/tokens/{token}', [ProfileController::class, 'destroyToken'])->name('profile.tokens.destroy');
 
     Route::resource('channels', ChannelController::class)->except(['show']);
     Route::resource('posts', PostController::class);
