@@ -13,6 +13,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
@@ -180,7 +181,88 @@ class TelegramPublisher implements PlatformPublisherInterface
 
     public function fetchMetrics(PostTarget $target): ?PostMetricsData
     {
-        return null;
+        $target->loadMissing('channel');
+        $channel = $target->channel;
+
+        $views = 0;
+        $subscribersCount = null;
+
+        if ($channel === null) {
+            return new PostMetricsData(0, 0, 0, 0, null);
+        }
+
+        $chatId = trim((string) $channel->external_id);
+        $botToken = $this->resolveToken($channel);
+
+        if ($botToken !== '' && $chatId !== '') {
+            try {
+                $response = $this->http()->get($this->apiBaseUrl($botToken).'/getChatMemberCount', [
+                    'chat_id' => $chatId,
+                ]);
+                $json = $response->json() ?? [];
+                if (($json['ok'] ?? false) === true && isset($json['result'])) {
+                    $subscribersCount = (int) $json['result'];
+                }
+            } catch (Throwable $e) {
+                Log::warning('Не удалось получить getChatMemberCount из Telegram', [
+                    'channel_id' => $channel->id,
+                    'error' => $this->maskSecrets($e->getMessage()),
+                ]);
+            }
+        }
+
+        $postId = trim((string) $target->external_post_id);
+        if (str_starts_with($chatId, '@') && $postId !== '') {
+            $username = ltrim($chatId, '@');
+            try {
+                $embedResponse = $this->http()->get("https://t.me/{$username}/{$postId}", [
+                    'embed' => 1,
+                ]);
+
+                if ($embedResponse->successful()) {
+                    $html = (string) $embedResponse->body();
+                    if (preg_match('/<span[^>]*class="[^"]*tgme_widget_message_views[^"]*"[^>]*>([^<]+)<\/span>/i', $html, $matches)) {
+                        $views = $this->parseCompactCount($matches[1]);
+                    }
+                }
+            } catch (Throwable $e) {
+                Log::warning('Не удалось получить просмотры поста из Telegram embed', [
+                    'post_target_id' => $target->id,
+                    'error' => $this->maskSecrets($e->getMessage()),
+                ]);
+            }
+        }
+
+        return new PostMetricsData(
+            views: $views,
+            likes: 0,
+            reposts: 0,
+            comments: 0,
+            subscribersCount: $subscribersCount,
+        );
+    }
+
+    private function parseCompactCount(string $raw): int
+    {
+        $clean = trim(html_entity_decode($raw, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $clean = str_replace([' ', "\xc2\xa0"], '', $clean);
+        $clean = str_replace(',', '.', $clean);
+
+        if (preg_match('/^(\d+(?:\.\d+)?)([KMB])$/i', $clean, $m)) {
+            $number = (float) $m[1];
+            $multiplier = match (strtoupper($m[2])) {
+                'K' => 1_000,
+                'M' => 1_000_000,
+                'B' => 1_000_000_000,
+                default => 1,
+            };
+
+            return (int) round($number * $multiplier);
+        }
+
+        $digits = preg_replace('/[^\d]/', '', $clean) ?? '';
+
+        return $digits !== '' ? (int) $digits : 0;
     }
 
     public function maskSecrets(string $message): string

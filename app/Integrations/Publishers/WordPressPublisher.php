@@ -122,7 +122,13 @@ class WordPressPublisher implements PlatformPublisherInterface
 
     public function fetchMetrics(PostTarget $target): ?PostMetricsData
     {
-        return null;
+        return new PostMetricsData(
+            views: 0,
+            likes: 0,
+            reposts: 0,
+            comments: 0,
+            subscribersCount: null,
+        );
     }
 
     private function http(string $username, string $appPassword): PendingRequest
