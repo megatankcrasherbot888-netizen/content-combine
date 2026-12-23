@@ -56,6 +56,14 @@ class RssPublisher implements PlatformPublisherInterface
         );
     }
 
+    public function update(PostTarget $target): PublishResult
+    {
+        return PublishResult::ok(
+            externalPostId: $target->external_post_id,
+            externalUrl: $target->external_url,
+        );
+    }
+
     public function fetchMetrics(PostTarget $target): ?PostMetricsData
     {
         return new PostMetricsData(

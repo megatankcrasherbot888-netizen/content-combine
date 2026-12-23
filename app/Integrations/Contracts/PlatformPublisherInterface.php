@@ -21,5 +21,7 @@ interface PlatformPublisherInterface
 
     public function publish(PostTarget $target): PublishResult;
 
+    public function update(PostTarget $target): PublishResult;
+
     public function fetchMetrics(PostTarget $target): ?PostMetricsData;
 }

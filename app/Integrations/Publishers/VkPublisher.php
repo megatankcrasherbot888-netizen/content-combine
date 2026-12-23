@@ -88,6 +88,78 @@ class VkPublisher implements PlatformPublisherInterface
         }
     }
 
+    public function update(PostTarget $target): PublishResult
+    {
+        $target->loadMissing(['post.media', 'channel']);
+
+        $channel = $target->channel;
+        $post = $target->post;
+        $externalPostId = trim((string) $target->external_post_id);
+
+        if ($externalPostId === '') {
+            return PublishResult::fail('Невозможно обновить пост в VK: отсутствует external_post_id.');
+        }
+
+        $token = $this->resolveToken($channel);
+        if ($token === '') {
+            return PublishResult::fail('Не задан access_token для канала ВКонтакте.');
+        }
+
+        $text = $target->adapted_body
+            ?: $this->adaptation->adaptForPlatform($post->body, 'vk', $post->media->isNotEmpty(), title: $post->title);
+        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+
+        try {
+            if ($mode === 'messages') {
+                $peerId = trim((string) ($channel->settings['peer_id'] ?? ''));
+                if ($peerId === '') {
+                    return PublishResult::fail('Для режима сообщений VK не указан peer_id в настройках канала.');
+                }
+
+                $response = $this->callApi('messages.edit', [
+                    'peer_id' => $peerId,
+                    'message_id' => $externalPostId,
+                    'message' => $text,
+                ], $token);
+
+                if (isset($response['error'])) {
+                    return $this->formatVkError($response, forEdit: true);
+                }
+
+                return PublishResult::ok(
+                    externalPostId: $externalPostId,
+                    externalUrl: $target->external_url,
+                    rawResponse: $response,
+                );
+            }
+
+            $groupId = $this->resolveGroupId($channel);
+            if ($groupId === '') {
+                return PublishResult::fail('Не удалось определить числовой ID сообщества ВКонтакте.');
+            }
+
+            $response = $this->callApi('wall.edit', [
+                'owner_id' => "-{$groupId}",
+                'post_id' => $externalPostId,
+                'message' => $text,
+            ], $token);
+
+            if (isset($response['error'])) {
+                return $this->formatVkError($response, forEdit: true);
+            }
+
+            return PublishResult::ok(
+                externalPostId: $externalPostId,
+                externalUrl: $target->external_url,
+                rawResponse: $response,
+            );
+        } catch (RuntimeException $e) {
+            return PublishResult::fail($e->getMessage());
+        } catch (Throwable $e) {
+            return PublishResult::fail('Ошибка подключения к VK API: '.$e->getMessage());
+        }
+    }
+
     public function fetchMetrics(PostTarget $target): ?PostMetricsData
     {
         $target->loadMissing('channel');
@@ -443,14 +515,18 @@ class VkPublisher implements PlatformPublisherInterface
     /**
      * @param  array<string, mixed>  $response
      */
-    private function formatVkError(array $response): PublishResult
+    private function formatVkError(array $response, bool $forEdit = false): PublishResult
     {
         $code = (int) ($response['error']['error_code'] ?? 0);
         $msg = (string) ($response['error']['error_msg'] ?? 'Неизвестная ошибка VK API');
         $message = "VK API ошибка #{$code}: {$msg}";
 
         if ($code === 27) {
-            $message .= ' (Для wall.post требуется user-токен, либо переключите канал в режим messages для ключа сообщества).';
+            $message .= $forEdit
+                ? ' (Для wall.edit требуется user-токен, либо переключите канал в режим messages для ключа сообщества).'
+                : ' (Для wall.post требуется user-токен, либо переключите канал в режим messages для ключа сообщества).';
+        } elseif ($forEdit && in_array($code, [214, 909, 920], true)) {
+            $message .= ' (Возможно, истекло окно времени для редактирования записи в VK).';
         }
 
         return PublishResult::fail($message, $response);

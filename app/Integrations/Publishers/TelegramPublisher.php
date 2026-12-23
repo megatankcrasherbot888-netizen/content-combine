@@ -276,6 +276,79 @@ class TelegramPublisher implements PlatformPublisherInterface
     }
 
     /**
+     * Обновляет текст или подпись уже опубликованного сообщения в Telegram.
+     */
+    public function update(PostTarget $target): PublishResult
+    {
+        $target->loadMissing(['post.media', 'channel']);
+
+        $channel = $target->channel;
+        $post = $target->post;
+        $messageId = trim((string) $target->external_post_id);
+
+        if ($messageId === '') {
+            return PublishResult::fail('Невозможно обновить пост в Telegram: отсутствует external_post_id.');
+        }
+
+        $botToken = $this->resolveToken($channel);
+        if ($botToken === '') {
+            return PublishResult::fail('Не задан токен Telegram-бота.');
+        }
+
+        $chatId = trim((string) $channel->external_id);
+        if ($chatId === '') {
+            return PublishResult::fail('Не задан chat_id или @username Telegram-канала.');
+        }
+
+        $hasMedia = $post->media->isNotEmpty();
+        $text = $target->adapted_body
+            ?: $this->adaptation->adaptForPlatform($post->body, 'telegram', $hasMedia, title: $post->title);
+        $baseUrl = $this->apiBaseUrl($botToken);
+
+        try {
+            if ($hasMedia) {
+                $response = $this->http()->post("{$baseUrl}/editMessageCaption", [
+                    'chat_id' => $chatId,
+                    'message_id' => (int) $messageId,
+                    'caption' => $text,
+                    'parse_mode' => 'HTML',
+                ]);
+            } else {
+                $response = $this->http()->post("{$baseUrl}/editMessageText", [
+                    'chat_id' => $chatId,
+                    'message_id' => (int) $messageId,
+                    'text' => $text,
+                    'parse_mode' => 'HTML',
+                ]);
+            }
+        } catch (Throwable $e) {
+            return PublishResult::fail($this->maskSecrets('Ошибка подключения к Telegram API: '.$e->getMessage()));
+        }
+
+        $json = $response->json() ?? [];
+
+        if (($json['ok'] ?? false) !== true) {
+            $description = (string) ($json['description'] ?? ('HTTP '.$response->status()));
+
+            if (stripos($description, 'message is not modified') !== false) {
+                return PublishResult::ok(
+                    externalPostId: $messageId,
+                    externalUrl: $target->external_url,
+                    rawResponse: $json,
+                );
+            }
+
+            return PublishResult::fail($this->maskSecrets("Telegram API: {$description}"), $json);
+        }
+
+        return PublishResult::ok(
+            externalPostId: $messageId,
+            externalUrl: $target->external_url,
+            rawResponse: $json,
+        );
+    }
+
+    /**
      * Выполняет проверку бота через getMe.
      *
      * @return array<string, mixed>

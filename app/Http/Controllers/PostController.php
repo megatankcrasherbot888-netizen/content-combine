@@ -55,6 +55,7 @@ class PostController extends Controller
 
         return view('posts.form', [
             'post' => new Post(['status' => 'draft']),
+            'isPublishedEdit' => false,
             'channels' => $channels,
             'selectedChannelIds' => old('channels', $channels->pluck('id')->all()),
             'platformsConfig' => config('platforms', []),
@@ -169,8 +170,11 @@ class PostController extends Controller
             $mediaUrls[$item->id] = $mediaStorage->url($item->path, $item->disk);
         }
 
+        $isPublishedEdit = in_array($post->status, ['published', 'partial_failed'], true);
+
         return view('posts.form', [
             'post' => $post,
+            'isPublishedEdit' => $isPublishedEdit,
             'channels' => $channels,
             'selectedChannelIds' => old('channels', $post->targets->pluck('channel_id')->all()),
             'platformsConfig' => config('platforms', []),
@@ -193,6 +197,27 @@ class PostController extends Controller
         PostDispatchService $dispatcher
     ): RedirectResponse {
         abort_if($post->user_id !== $request->user()->id, 403);
+
+        $isPublishedEdit = in_array($post->status, ['published', 'partial_failed'], true);
+
+        if ($isPublishedEdit) {
+            $validated = $request->validate([
+                'title' => ['nullable', 'string', 'max:255'],
+                'body' => ['required', 'string'],
+            ], [
+                'body.required' => 'Введите текст поста.',
+            ]);
+
+            $post->update([
+                'title' => $validated['title'] ?? null,
+                'body' => $validated['body'],
+            ]);
+
+            $dispatcher->dispatchPublishedUpdates($post);
+
+            return redirect()->route('posts.show', $post)
+                ->with('status', 'Изменения сохранены. Обновление текста на опубликованных площадках отправлено в очередь.');
+        }
 
         $user = $request->user();
         $validated = $this->validatePost($request);
