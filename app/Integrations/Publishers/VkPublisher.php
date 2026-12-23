@@ -14,6 +14,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Throwable;
@@ -89,7 +90,92 @@ class VkPublisher implements PlatformPublisherInterface
 
     public function fetchMetrics(PostTarget $target): ?PostMetricsData
     {
-        return null;
+        $target->loadMissing('channel');
+        $channel = $target->channel;
+
+        $views = 0;
+        $likes = 0;
+        $reposts = 0;
+        $comments = 0;
+        $subscribersCount = null;
+
+        if ($channel === null) {
+            return new PostMetricsData(0, 0, 0, 0, null);
+        }
+
+        $token = $this->resolveToken($channel);
+        $groupId = $this->resolveGroupId($channel);
+
+        if ($token === '' || $groupId === '') {
+            return new PostMetricsData(0, 0, 0, 0, null);
+        }
+
+        try {
+            $groupResponse = $this->callApi('groups.getById', [
+                'group_id' => $groupId,
+                'fields' => 'members_count',
+            ], $token);
+
+            if (isset($groupResponse['error'])) {
+                Log::warning('VK groups.getById вернул ошибку при сборе метрик', [
+                    'channel_id' => $channel->id,
+                    'error_code' => $groupResponse['error']['error_code'] ?? null,
+                ]);
+            } else {
+                $group = $groupResponse['response']['groups'][0]
+                    ?? $groupResponse['response'][0]
+                    ?? null;
+                if (is_array($group) && isset($group['members_count'])) {
+                    $subscribersCount = (int) $group['members_count'];
+                }
+            }
+        } catch (Throwable $e) {
+            Log::warning('Не удалось получить подписчиков VK', [
+                'channel_id' => $channel->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        $mode = (string) ($channel->settings['vk_mode'] ?? 'wall');
+        $externalPostId = trim((string) $target->external_post_id);
+
+        if ($mode === 'wall' && $externalPostId !== '' && ctype_digit($externalPostId)) {
+            try {
+                $wallResponse = $this->callApi('wall.getById', [
+                    'posts' => "-{$groupId}_{$externalPostId}",
+                ], $token);
+
+                if (isset($wallResponse['error'])) {
+                    Log::warning('VK wall.getById вернул ошибку при сборе метрик', [
+                        'post_target_id' => $target->id,
+                        'error_code' => $wallResponse['error']['error_code'] ?? null,
+                    ]);
+                } else {
+                    $wallPost = $wallResponse['response']['items'][0]
+                        ?? $wallResponse['response'][0]
+                        ?? null;
+                    if (is_array($wallPost)) {
+                        $views = (int) ($wallPost['views']['count'] ?? 0);
+                        $likes = (int) ($wallPost['likes']['count'] ?? 0);
+                        $reposts = (int) ($wallPost['reposts']['count'] ?? 0);
+                        $comments = (int) ($wallPost['comments']['count'] ?? 0);
+                    }
+                }
+            } catch (Throwable $e) {
+                Log::warning('Не удалось получить метрики поста VK wall.getById', [
+                    'post_target_id' => $target->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return new PostMetricsData(
+            views: $views,
+            likes: $likes,
+            reposts: $reposts,
+            comments: $comments,
+            subscribersCount: $subscribersCount,
+        );
     }
 
     private function publishToWall(
