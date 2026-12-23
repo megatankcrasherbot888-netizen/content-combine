@@ -306,9 +306,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const item = document.createElement('div');
             item.className = `border rounded p-2 px-3 mb-2 small ${boxClass}`;
             item.innerHTML = `
-                <div class="d-flex justify-content-between align-items-center fw-semibold">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 fw-semibold">
                     <span><i class="bi ${statusIcon} me-1"></i>${channelName} (${rules.label})</span>
-                    <span>${effectiveLength} / ${textLimit} симв. · ${mediaCount} / ${mediaLimit} медиа</span>
+                    <span class="text-nowrap">${effectiveLength} / ${textLimit} симв. · ${mediaCount} / ${mediaLimit} медиа</span>
                 </div>
                 ${hints.length ? `<div class="mt-1">${hints.join(' ')}</div>` : ''}
             `;

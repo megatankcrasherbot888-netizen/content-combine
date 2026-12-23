@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Integrations\PublisherFactory;
+use App\Jobs\CollectPostMetricsJob;
 use App\Models\PostMetric;
 use App\Models\PostTarget;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -53,9 +55,43 @@ class MetricsCollectionService
     }
 
     /**
-     * Собирает метрики по всем опубликованным целям за последние 30 дней.
+     * Собирает метрики синхронно по всем опубликованным целям за последние 30 дней.
      */
     public function collectAll(?int $userId = null): int
+    {
+        $targets = $this->eligibleTargetsQuery($userId)
+            ->with(['channel', 'post'])
+            ->get();
+
+        $collected = 0;
+
+        foreach ($targets as $target) {
+            if ($this->collectForTarget($target) !== null) {
+                $collected++;
+            }
+        }
+
+        return $collected;
+    }
+
+    /**
+     * Ставит задачи сбора метрик в очередь и возвращает число поставленных целей.
+     */
+    public function dispatchAll(?int $userId = null): int
+    {
+        $targetIds = $this->eligibleTargetsQuery($userId)->pluck('id');
+
+        foreach ($targetIds as $targetId) {
+            CollectPostMetricsJob::dispatch((int) $targetId);
+        }
+
+        return $targetIds->count();
+    }
+
+    /**
+     * @return Builder<PostTarget>
+     */
+    private function eligibleTargetsQuery(?int $userId = null): Builder
     {
         $since = now('UTC')->subDays(30);
 
@@ -67,22 +103,12 @@ class MetricsCollectionService
                         $q2->whereNull('published_at')
                             ->where('updated_at', '>=', $since);
                     });
-            })
-            ->with(['channel', 'post']);
+            });
 
         if ($userId !== null) {
             $query->whereHas('post', fn ($q) => $q->where('user_id', $userId));
         }
 
-        $targets = $query->get();
-        $collected = 0;
-
-        foreach ($targets as $target) {
-            if ($this->collectForTarget($target) !== null) {
-                $collected++;
-            }
-        }
-
-        return $collected;
+        return $query;
     }
 }

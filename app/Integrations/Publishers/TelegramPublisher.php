@@ -194,14 +194,20 @@ class TelegramPublisher implements PlatformPublisherInterface
         $chatId = trim((string) $channel->external_id);
         $botToken = $this->resolveToken($channel);
 
+        $gotSubscribers = false;
+        $gotViews = false;
+
         if ($botToken !== '' && $chatId !== '') {
             try {
-                $response = $this->http()->get($this->apiBaseUrl($botToken).'/getChatMemberCount', [
-                    'chat_id' => $chatId,
-                ]);
+                $response = $this->fetchUrlWithFallback(
+                    $this->apiBaseUrl($botToken).'/getChatMemberCount',
+                    ['chat_id' => $chatId],
+                    'getChatMemberCount'
+                );
                 $json = $response->json() ?? [];
                 if (($json['ok'] ?? false) === true && isset($json['result'])) {
                     $subscribersCount = (int) $json['result'];
+                    $gotSubscribers = true;
                 }
             } catch (Throwable $e) {
                 Log::warning('Не удалось получить getChatMemberCount из Telegram', [
@@ -215,14 +221,17 @@ class TelegramPublisher implements PlatformPublisherInterface
         if (str_starts_with($chatId, '@') && $postId !== '') {
             $username = ltrim($chatId, '@');
             try {
-                $embedResponse = $this->http()->get("https://t.me/{$username}/{$postId}", [
-                    'embed' => 1,
-                ]);
+                $embedResponse = $this->fetchUrlWithFallback(
+                    "https://t.me/{$username}/{$postId}",
+                    ['embed' => 1],
+                    'embed'
+                );
 
                 if ($embedResponse->successful()) {
                     $html = (string) $embedResponse->body();
                     if (preg_match('/<span[^>]*class="[^"]*tgme_widget_message_views[^"]*"[^>]*>([^<]+)<\/span>/i', $html, $matches)) {
                         $views = $this->parseCompactCount($matches[1]);
+                        $gotViews = true;
                     }
                 }
             } catch (Throwable $e) {
@@ -233,6 +242,10 @@ class TelegramPublisher implements PlatformPublisherInterface
             }
         }
 
+        if (! $gotSubscribers && ! $gotViews) {
+            return null;
+        }
+
         return new PostMetricsData(
             views: $views,
             likes: 0,
@@ -240,6 +253,47 @@ class TelegramPublisher implements PlatformPublisherInterface
             comments: 0,
             subscribersCount: $subscribersCount,
         );
+    }
+
+    /**
+     * @param  array<string, mixed>  $query
+     */
+    private function fetchUrlWithFallback(string $url, array $query, string $context): \Illuminate\Http\Client\Response
+    {
+        $proxy = config('services.telegram.proxy');
+        $hasProxy = is_string($proxy) && trim($proxy) !== '';
+
+        if (! $hasProxy) {
+            return $this->metricsHttp(false)->get($url, $query);
+        }
+
+        try {
+            return $this->metricsHttp(true)->get($url, $query);
+        } catch (ConnectionException $e) {
+            Log::warning("Прокси Telegram недоступен ({$context}), пробую прямое подключение", [
+                'error' => $this->maskSecrets($e->getMessage()),
+            ]);
+
+            return $this->metricsHttp(false)->get($url, $query);
+        }
+    }
+
+    private function metricsHttp(bool $useProxy): PendingRequest
+    {
+        $options = [
+            'force_ip_resolve' => 'v4',
+        ];
+
+        if ($useProxy) {
+            $proxy = config('services.telegram.proxy');
+            if (is_string($proxy) && trim($proxy) !== '') {
+                $options['proxy'] = trim($proxy);
+            }
+        }
+
+        return Http::withOptions($options)
+            ->connectTimeout(4)
+            ->timeout(6);
     }
 
     private function parseCompactCount(string $raw): int

@@ -131,11 +131,19 @@
 
 @push('scripts')
 <script>
-document.getElementById('copyApiTokenBtn')?.addEventListener('click', () => {
+document.getElementById('copyApiTokenBtn')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
     const input = document.getElementById('newApiTokenValue');
     if (!input) return;
-    navigator.clipboard?.writeText(input.value);
     input.select();
+    if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(input.value).catch(() => document.execCommand('copy'));
+    } else {
+        document.execCommand('copy');
+    }
+    const original = btn.innerHTML;
+    btn.innerHTML = '<i class="bi bi-check2 me-1"></i>Скопировано!';
+    setTimeout(() => { btn.innerHTML = original; }, 2000);
 });
 </script>
 @endpush

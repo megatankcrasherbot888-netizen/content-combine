@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Storage;
@@ -105,6 +106,21 @@ class HealthCheckService
         $start = microtime(true);
 
         try {
+            $endpoint = config('filesystems.disks.s3.endpoint');
+            if (is_string($endpoint) && trim($endpoint) !== '' && ! app()->environment('testing')) {
+                $response = Http::connectTimeout(2)
+                    ->timeout(3)
+                    ->get(rtrim(trim($endpoint), '/').'/minio/health/live');
+
+                $ok = $response->successful();
+
+                return [
+                    'status' => $ok ? 'ok' : 'error',
+                    'latency_ms' => $this->elapsedMs($start),
+                    'message' => $ok ? 'Бакет S3/MinIO доступен' : "MinIO вернул HTTP {$response->status()}",
+                ];
+            }
+
             Storage::disk('s3')->exists('__health_check_probe__');
 
             return [

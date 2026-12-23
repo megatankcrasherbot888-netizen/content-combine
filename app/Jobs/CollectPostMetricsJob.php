@@ -11,14 +11,14 @@ class CollectPostMetricsJob implements ShouldQueue
 {
     use Queueable;
 
-    public int $tries = 2;
+    public int $tries = 1;
 
     /**
      * @var list<int>
      */
     public array $backoff = [30, 60];
 
-    public int $timeout = 45;
+    public int $timeout = 60;
 
     public function __construct(
         public readonly int $postTargetId

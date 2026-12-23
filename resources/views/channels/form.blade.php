@@ -47,7 +47,7 @@
                         <h2 class="h6 fw-bold mb-3"><i class="bi bi-telegram me-1 text-info"></i>Учётные данные Telegram</h2>
                         <div class="mb-0">
                             <label for="bot_token" class="form-label">Bot Token</label>
-                            <input type="password" name="bot_token" id="bot_token" class="form-control" autocomplete="new-password"
+                            <input type="password" name="bot_token" id="bot_token" class="form-control" autocomplete="new-password" data-lpignore="true" readonly onfocus="this.removeAttribute('readonly');"
                                 placeholder="{{ isset($maskedCredentials['bot_token']) ? 'Текущий: '.$maskedCredentials['bot_token'].' (оставьте пустым, чтобы не менять)' : '123456:ABC-DEF...' }}">
                         </div>
                     </div>
@@ -80,7 +80,7 @@
                         </div>
                         <div class="mb-0">
                             <label for="access_token" class="form-label">Access Token</label>
-                            <input type="password" name="access_token" id="access_token" class="form-control" autocomplete="new-password"
+                            <input type="password" name="access_token" id="access_token" class="form-control" autocomplete="new-password" data-lpignore="true" readonly onfocus="this.removeAttribute('readonly');"
                                 placeholder="{{ isset($maskedCredentials['access_token']) ? 'Текущий: '.$maskedCredentials['access_token'].' (оставьте пустым, чтобы не менять)' : 'Токен доступа ВК' }}">
                         </div>
                     </div>
@@ -97,7 +97,7 @@
                         </div>
                         <div class="mb-0">
                             <label for="app_password" class="form-label">Application Password</label>
-                            <input type="password" name="app_password" id="app_password" class="form-control" autocomplete="new-password"
+                            <input type="password" name="app_password" id="app_password" class="form-control" autocomplete="new-password" data-lpignore="true" readonly onfocus="this.removeAttribute('readonly');"
                                 placeholder="{{ isset($maskedCredentials['app_password']) ? 'Текущий: '.$maskedCredentials['app_password'].' (оставьте пустым, чтобы не менять)' : 'xxxx xxxx xxxx xxxx' }}">
                         </div>
                     </div>

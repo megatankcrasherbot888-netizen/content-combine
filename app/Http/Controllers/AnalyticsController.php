@@ -149,8 +149,20 @@ class AnalyticsController extends Controller
 
     public function collect(Request $request, MetricsCollectionService $collector): RedirectResponse
     {
-        $count = $collector->collectAll($request->user()->id);
+        $userId = $request->user()->id;
 
-        return back()->with('status', "Собраны свежие метрики для публикаций: {$count}.");
+        if ($request->boolean('sync')) {
+            $count = $collector->collectAll($userId);
+
+            return back()->with('status', "Собраны свежие метрики для публикаций: {$count}.");
+        }
+
+        $queued = $collector->dispatchAll($userId);
+
+        if ($queued === 0) {
+            return back()->with('status', 'Нет опубликованных публикаций за последние 30 дней для сбора метрик.');
+        }
+
+        return back()->with('status', "Сбор метрик запущен в фоне для публикаций: {$queued}. Обновите страницу через несколько секунд.");
     }
 }
