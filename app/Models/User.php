@@ -43,6 +43,14 @@ class User extends Authenticatable
     }
 
     /**
+     * Получить API-токены пользователя.
+     */
+    public function apiTokens(): HasMany
+    {
+        return $this->hasMany(ApiToken::class);
+    }
+
+    /**
      * The attributes that should be hidden for serialization.
      *
      * @var list<string>
