@@ -93,8 +93,15 @@
                 <div class="card-body">
                     <div class="row g-3">
                         @foreach ($mediaItems as $item)
+                            @php
+                                $isGif = strtolower((string) $item['model']->mime_type) === 'image/gif'
+                                    || strtolower(pathinfo((string) $item['model']->original_name, PATHINFO_EXTENSION)) === 'gif';
+                            @endphp
                             <div class="col-sm-6">
-                                <div class="border rounded p-2 bg-light h-100">
+                                <div class="border rounded p-2 bg-light h-100 position-relative">
+                                    @if ($isGif)
+                                        <span class="badge text-bg-dark position-absolute top-0 end-0 m-3">GIF</span>
+                                    @endif
                                     <a href="{{ $item['url'] }}" target="_blank" rel="noopener">
                                         <img src="{{ $item['url'] }}" alt="{{ $item['model']->original_name }}" class="img-fluid rounded mb-2" style="max-height: 200px; width: 100%; object-fit: cover;">
                                     </a>
@@ -162,8 +169,8 @@
                                     @endif
 
                                     @if ($target->last_error)
-                                        <div class="alert alert-danger py-2 px-2 mt-2 mb-0 small">
-                                            <i class="bi bi-exclamation-octagon me-1"></i>{{ $target->last_error }}
+                                        <div class="alert {{ $target->status === 'published' ? 'alert-warning' : 'alert-danger' }} py-2 px-2 mt-2 mb-0 small">
+                                            <i class="bi {{ $target->status === 'published' ? 'bi-exclamation-triangle' : 'bi-exclamation-octagon' }} me-1"></i>{{ $target->last_error }}
                                         </div>
                                     @endif
 
