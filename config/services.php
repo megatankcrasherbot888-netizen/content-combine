@@ -46,6 +46,8 @@ return [
         'app_id' => env('VK_APP_ID'),
         'group_id' => env('VK_GROUP_ID'),
         'access_token' => env('VK_ACCESS_TOKEN'),
+        'mode' => env('VK_MODE', 'wall'),
+        'peer_id' => env('VK_PEER_ID'),
         'api_version' => env('VK_API_VERSION', '5.199'),
     ],
 

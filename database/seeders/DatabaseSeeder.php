@@ -53,7 +53,11 @@ class DatabaseSeeder extends Seeder
                     'group_id' => $vkGroupId,
                     'access_token' => $vkToken ?: null,
                 ], static fn ($value) => $value !== null && $value !== ''),
-                'settings' => ['from_group' => true, 'vk_mode' => 'wall'],
+                'settings' => [
+                    'from_group' => true,
+                    'vk_mode' => config('services.vk.mode', 'wall'),
+                    'peer_id' => config('services.vk.peer_id'),
+                ],
                 'is_active' => true,
             ]
         );
