@@ -81,7 +81,7 @@
                 </small>
             </div>
             <div class="card-body">
-                <div style="white-space: pre-line;">{{ $post->body }}</div>
+                <div>{!! app(\App\Services\TextFormattingService::class)->toHtml($post->body) !!}</div>
             </div>
         </div>
 

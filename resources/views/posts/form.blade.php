@@ -43,11 +43,35 @@
                     </div>
 
                     <div class="mb-3">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
                             <label for="bodyInput" class="form-label mb-0">Текст публикации</label>
                             <span class="badge text-bg-light border" id="totalCharBadge">0 символов</span>
                         </div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Форматирование текста">
+                                <button type="button" class="btn btn-outline-secondary fmt-btn" data-wrap="**" data-placeholder="жирный" title="Жирный (**текст**)">
+                                    <strong>B</strong>
+                                </button>
+                                <button type="button" class="btn btn-outline-secondary fmt-btn" data-wrap="*" data-placeholder="курсив" title="Курсив (*текст*)">
+                                    <em>I</em>
+                                </button>
+                                <button type="button" class="btn btn-outline-secondary fmt-btn" data-wrap="~~" data-placeholder="зачёркнутый" title="Зачёркнутый (~~текст~~)">
+                                    <s>S</s>
+                                </button>
+                                <button type="button" class="btn btn-outline-secondary fmt-btn" data-wrap="`" data-placeholder="код" title="Код (`текст`)">
+                                    <code>&lt;/&gt;</code>
+                                </button>
+                            </div>
+                            <button type="button" class="btn btn-outline-primary btn-sm" id="togglePreviewBtn">
+                                <i class="bi bi-eye me-1"></i>Предпросмотр
+                            </button>
+                        </div>
                         <textarea name="body" id="bodyInput" rows="8" class="form-control" placeholder="Введите текст поста..." required>{{ old('body', $post->body) }}</textarea>
+                        <div id="markdownPreviewBox" class="border rounded bg-light p-3 mt-2 d-none">
+                            <div class="small text-muted fw-semibold mb-1"><i class="bi bi-eye me-1"></i>Предпросмотр форматирования:</div>
+                            <div id="markdownPreviewContent" class="small"></div>
+                        </div>
+                        <div class="form-text">Поддерживается разметка: <code>**жирный**</code>, <code>*курсив*</code>, <code>~~зачёркнутый~~</code>, <code>`код`</code>. Для VK разметка автоматически очищается.</div>
                     </div>
 
                     <div class="mb-3">
@@ -364,6 +388,72 @@ document.addEventListener('DOMContentLoaded', () => {
 
     toggleSchedule();
     updateLimits();
+
+    // Панель форматирования Markdown и живой предпросмотр
+    const previewBtn = document.getElementById('togglePreviewBtn');
+    const previewBox = document.getElementById('markdownPreviewBox');
+    const previewContent = document.getElementById('markdownPreviewContent');
+
+    function escapeHtml(str) {
+        return str
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#039;');
+    }
+
+    function renderMarkdownPreview(raw) {
+        if (!raw.trim()) {
+            return '<span class="text-muted">Введите текст, чтобы увидеть предпросмотр…</span>';
+        }
+        const escaped = escapeHtml(raw.replace(/\r\n?/g, '\n'));
+        const codeBlocks = [];
+        let res = escaped.replace(/`([^`\n]+)`/g, (_, inner) => {
+            const key = `\u0000CODE_${codeBlocks.length}\u0000`;
+            codeBlocks.push({ key, html: `<code>${inner}</code>` });
+            return key;
+        });
+        res = res.replace(/(?<!\*)\*\*(?!\s)([^\n]+?)(?<!\s)\*\*(?!\*)/g, '<strong>$1</strong>');
+        res = res.replace(/~~(?!\s)([^\n]+?)(?<!\s)~~/g, '<del>$1</del>');
+        res = res.replace(/(?<!\*)\*(?!\s)([^\*\n]+?)(?<!\s)\*(?!\*)/g, '<em>$1</em>');
+        codeBlocks.forEach(item => {
+            res = res.replace(item.key, item.html);
+        });
+        return res.replace(/\n/g, '<br>');
+    }
+
+    function updatePreviewIfVisible() {
+        if (previewBox && previewContent && !previewBox.classList.contains('d-none')) {
+            previewContent.innerHTML = renderMarkdownPreview(bodyInput.value);
+        }
+    }
+
+    document.querySelectorAll('.fmt-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const wrap = btn.dataset.wrap || '';
+            const placeholder = btn.dataset.placeholder || 'текст';
+            const start = bodyInput.selectionStart ?? bodyInput.value.length;
+            const end = bodyInput.selectionEnd ?? bodyInput.value.length;
+            const selected = bodyInput.value.slice(start, end) || placeholder;
+            const replacement = `${wrap}${selected}${wrap}`;
+
+            bodyInput.focus();
+            bodyInput.setRangeText(replacement, start, end, 'select');
+            bodyInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    });
+
+    previewBtn?.addEventListener('click', () => {
+        if (!previewBox) return;
+        const hidden = previewBox.classList.toggle('d-none');
+        previewBtn.innerHTML = hidden
+            ? '<i class="bi bi-eye me-1"></i>Предпросмотр'
+            : '<i class="bi bi-eye-slash me-1"></i>Скрыть предпросмотр';
+        updatePreviewIfVisible();
+    });
+
+    bodyInput.addEventListener('input', updatePreviewIfVisible);
 });
 </script>
 @endpush

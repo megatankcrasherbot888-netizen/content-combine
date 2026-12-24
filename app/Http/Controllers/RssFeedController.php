@@ -5,13 +5,17 @@ namespace App\Http\Controllers;
 use App\Models\Channel;
 use App\Models\PostTarget;
 use App\Services\MediaStorageService;
+use App\Services\TextFormattingService;
 use DOMDocument;
 use Illuminate\Http\Response;
 
 class RssFeedController extends Controller
 {
-    public function show(string $slug, MediaStorageService $mediaStorage): Response
-    {
+    public function show(
+        string $slug,
+        MediaStorageService $mediaStorage,
+        TextFormattingService $formatter
+    ): Response {
         $channel = Channel::query()
             ->where('platform', 'rss')
             ->where('external_id', $slug)
@@ -76,7 +80,7 @@ class RssFeedController extends Controller
             $item->appendChild($dom->createElement('pubDate', $pubDate));
 
             $description = $dom->createElement('description');
-            $description->appendChild($dom->createCDATASection($body));
+            $description->appendChild($dom->createCDATASection($formatter->toHtml($body)));
             $item->appendChild($description);
 
             foreach ($post->media as $media) {
