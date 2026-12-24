@@ -126,6 +126,12 @@
                     <td><code>{{ $checks['telegram_proxy']['mode'] ?? 'direct' }}</code></td>
                     <td class="small text-muted">{{ $checks['telegram_proxy']['message'] ?? '' }}</td>
                 </tr>
+                <tr>
+                    <td class="fw-semibold"><i class="bi bi-stars me-1 text-primary"></i>GigaChat AI</td>
+                    <td><span class="badge {{ $badgeFor($checks['gigachat']['status'] ?? 'warning') }}">{{ $labelFor($checks['gigachat']['status'] ?? 'warning') }}</span></td>
+                    <td><code>{{ $checks['gigachat']['mode'] ?? 'not_configured' }}</code></td>
+                    <td class="small text-muted">{{ $checks['gigachat']['message'] ?? '' }}</td>
+                </tr>
             </tbody>
         </table>
     </div>

@@ -35,6 +35,52 @@
 
     <div class="row g-4">
         <div class="col-lg-7">
+            <div class="card border-primary-subtle mb-4">
+                <div class="card-header bg-primary-subtle py-2 px-3 d-flex justify-content-between align-items-center">
+                    <span class="fw-semibold small text-primary-emphasis">
+                        <i class="bi bi-stars me-1"></i>AI-ассистент (GigaChat)
+                    </span>
+                    <button type="button" class="btn btn-sm btn-link text-decoration-none p-0" data-bs-toggle="collapse" data-bs-target="#aiAssistantBody" aria-expanded="true">
+                        Свернуть / развернуть
+                    </button>
+                </div>
+                <div class="collapse show" id="aiAssistantBody">
+                    <div class="card-body p-3">
+                        <div class="row g-2 mb-2">
+                            <div class="col-sm-8">
+                                <input type="text" id="aiPromptInput" class="form-control form-control-sm" placeholder="О чём написать пост? Например: анонс нового релиза бота">
+                            </div>
+                            <div class="col-sm-4">
+                                <select id="aiToneSelect" class="form-select form-select-sm">
+                                    <option value="friendly">Дружелюбный</option>
+                                    <option value="informative">Информативный</option>
+                                    <option value="official">Деловой</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 align-items-center">
+                            <button type="button" class="btn btn-sm btn-primary ai-action-btn" data-action="generate">
+                                <i class="bi bi-magic me-1"></i>Сгенерировать пост
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-primary ai-action-btn" data-action="improve">
+                                <i class="bi bi-pencil-square me-1"></i>Улучшить текст
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary ai-action-btn" data-action="compress">
+                                <i class="bi bi-arrows-collapse me-1"></i>Сжать под медиа (≤1024)
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-success ai-action-btn" data-action="hashtags">
+                                <i class="bi bi-hash me-1"></i>Подобрать хештеги
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-dark d-none" id="aiUndoBtn">
+                                <i class="bi bi-arrow-counterclockwise me-1"></i>Отменить правку AI
+                            </button>
+                            <span id="aiSpinner" class="spinner-border spinner-border-sm text-primary d-none" role="status" aria-hidden="true"></span>
+                        </div>
+                        <div id="aiFeedback" class="small mt-2 d-none"></div>
+                    </div>
+                </div>
+            </div>
+
             <div class="card mb-4">
                 <div class="card-body p-4">
                     <div class="mb-3">
@@ -454,6 +500,117 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     bodyInput.addEventListener('input', updatePreviewIfVisible);
+
+    // AI-ассистент (GigaChat)
+    const aiPromptInput = document.getElementById('aiPromptInput');
+    const aiToneSelect = document.getElementById('aiToneSelect');
+    const aiUndoBtn = document.getElementById('aiUndoBtn');
+    const aiSpinner = document.getElementById('aiSpinner');
+    const aiFeedback = document.getElementById('aiFeedback');
+    const aiButtons = document.querySelectorAll('.ai-action-btn');
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+        || document.querySelector('input[name="_token"]')?.value
+        || '';
+    let aiPrevSnapshot = null;
+
+    function showAiFeedback(message, isError = false) {
+        if (!aiFeedback) return;
+        aiFeedback.className = `small mt-2 alert py-2 px-3 mb-0 ${isError ? 'alert-danger' : 'alert-success'}`;
+        aiFeedback.textContent = message;
+    }
+
+    function setAiLoading(loading) {
+        aiSpinner?.classList.toggle('d-none', !loading);
+        aiButtons.forEach(btn => { btn.disabled = loading; });
+    }
+
+    aiButtons.forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const action = btn.dataset.action;
+            const mediaCount = countActiveExistingMedia() + selectedFiles.length;
+
+            if (action === 'generate' && !aiPromptInput?.value.trim()) {
+                showAiFeedback('Введите тему в поле «О чём написать пост?».', true);
+                aiPromptInput?.focus();
+                return;
+            }
+            if (action !== 'generate' && !bodyInput.value.trim()) {
+                showAiFeedback('Сначала введите или сгенерируйте текст публикации.', true);
+                bodyInput.focus();
+                return;
+            }
+
+            setAiLoading(true);
+            aiFeedback?.classList.add('d-none');
+
+            try {
+                const resp = await fetch('{{ route('ai.assist') }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                    },
+                    body: JSON.stringify({
+                        action,
+                        prompt: aiPromptInput?.value.trim() || '',
+                        text: bodyInput.value,
+                        tone: aiToneSelect?.value || 'friendly',
+                        has_media: mediaCount > 0,
+                    }),
+                });
+                const data = await resp.json();
+
+                if (!resp.ok || !data.ok) {
+                    showAiFeedback(data.message || 'Не удалось получить ответ от GigaChat.', true);
+                    return;
+                }
+
+                aiPrevSnapshot = {
+                    title: titleInput ? titleInput.value : '',
+                    body: bodyInput.value,
+                };
+                aiUndoBtn?.classList.remove('d-none');
+
+                if (action === 'generate') {
+                    if (titleInput && data.title) {
+                        titleInput.value = data.title;
+                        titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
+                    bodyInput.value = data.body || '';
+                    showAiFeedback('Черновик сгенерирован через GigaChat.');
+                } else if (action === 'improve') {
+                    bodyInput.value = data.body || bodyInput.value;
+                    showAiFeedback('Текст улучшен через GigaChat.');
+                } else if (action === 'compress') {
+                    bodyInput.value = data.body || bodyInput.value;
+                    showAiFeedback('Текст сжат под лимит медиа.');
+                } else if (action === 'hashtags' && data.hashtags) {
+                    bodyInput.value = `${bodyInput.value.trim()}\n\n${data.hashtags}`;
+                    showAiFeedback('Хештеги добавлены в конец поста.');
+                }
+
+                bodyInput.dispatchEvent(new Event('input', { bubbles: true }));
+            } catch (err) {
+                showAiFeedback('Ошибка сети при обращении к AI-ассистенту.', true);
+            } finally {
+                setAiLoading(false);
+            }
+        });
+    });
+
+    aiUndoBtn?.addEventListener('click', () => {
+        if (!aiPrevSnapshot) return;
+        if (titleInput) {
+            titleInput.value = aiPrevSnapshot.title;
+            titleInput.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        bodyInput.value = aiPrevSnapshot.body;
+        bodyInput.dispatchEvent(new Event('input', { bubbles: true }));
+        aiPrevSnapshot = null;
+        aiUndoBtn.classList.add('d-none');
+        showAiFeedback('Правка AI отменена.');
+    });
 });
 </script>
 @endpush

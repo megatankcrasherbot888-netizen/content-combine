@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AiAssistantController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CalendarController;
@@ -46,6 +47,9 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('/analytics', [AnalyticsController::class, 'index'])->name('analytics.index');
     Route::post('/analytics/collect', [AnalyticsController::class, 'collect'])->name('analytics.collect');
+    Route::post('/analytics/ai-insights', [AnalyticsController::class, 'aiInsights'])->name('analytics.ai-insights');
+
+    Route::post('/ai/assist', [AiAssistantController::class, 'assist'])->name('ai.assist');
 
     Route::get('/dlq', [DlqController::class, 'index'])->name('dlq.index');
     Route::post('/dlq/retry-all', [DlqController::class, 'retryAll'])->name('dlq.retry-all');

@@ -10,12 +10,25 @@
             Срезы просмотров, реакций и подписчиков · Часовой пояс: <strong>{{ $userTimezone }}</strong>
         </p>
     </div>
-    <form method="POST" action="{{ route('analytics.collect') }}">
-        @csrf
-        <button type="submit" class="btn btn-primary">
-            <i class="bi bi-arrow-repeat me-1"></i>Собрать метрики сейчас
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-primary" id="aiInsightsBtn">
+            <i class="bi bi-stars me-1"></i>AI-разбор аналитики (GigaChat)
         </button>
-    </form>
+        <form method="POST" action="{{ route('analytics.collect') }}">
+            @csrf
+            <button type="submit" class="btn btn-primary">
+                <i class="bi bi-arrow-repeat me-1"></i>Собрать метрики сейчас
+            </button>
+        </form>
+    </div>
+</div>
+
+<div id="aiInsightsCard" class="card border-primary-subtle mb-4 d-none">
+    <div class="card-header bg-primary-subtle py-2 px-3 d-flex justify-content-between align-items-center">
+        <span class="fw-semibold small text-primary-emphasis"><i class="bi bi-stars me-1"></i>Рекомендации GigaChat</span>
+        <span id="aiInsightsSpinner" class="spinner-border spinner-border-sm text-primary d-none" role="status"></span>
+    </div>
+    <div class="card-body small" id="aiInsightsBody"></div>
 </div>
 
 <div class="card mb-4">
@@ -233,6 +246,55 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
+
+    // AI-разбор аналитики (GigaChat)
+    const aiBtn = document.getElementById('aiInsightsBtn');
+    const aiCard = document.getElementById('aiInsightsCard');
+    const aiSpinner = document.getElementById('aiInsightsSpinner');
+    const aiBody = document.getElementById('aiInsightsBody');
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+        || document.querySelector('input[name="_token"]')?.value
+        || '';
+
+    aiBtn?.addEventListener('click', async () => {
+        if (!aiCard || !aiBody) return;
+        aiCard.classList.remove('d-none');
+        aiSpinner?.classList.remove('d-none');
+        aiBody.innerHTML = '<span class="text-muted">Анализирую показатели публикаций через GigaChat…</span>';
+        aiBtn.disabled = true;
+
+        try {
+            const resp = await fetch('{{ route('analytics.ai-insights') }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({
+                    days: {{ (int) $days }},
+                    channel_id: @json($currentChannelId),
+                }),
+            });
+            const data = await resp.json();
+
+            if (!resp.ok || !data.ok) {
+                aiBody.innerHTML = '';
+                const err = document.createElement('div');
+                err.className = 'text-danger';
+                err.textContent = data.message || 'Не удалось получить рекомендации от GigaChat.';
+                aiBody.appendChild(err);
+                return;
+            }
+
+            aiBody.innerHTML = data.insights_html || '';
+        } catch (err) {
+            aiBody.innerHTML = '<div class="text-danger">Ошибка сети при обращении к GigaChat.</div>';
+        } finally {
+            aiSpinner?.classList.add('d-none');
+            aiBtn.disabled = false;
+        }
+    });
 });
 </script>
 @endpush
