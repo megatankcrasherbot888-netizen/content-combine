@@ -69,29 +69,23 @@ class GigaChatService
     {
         $toneDesc = $this->toneDescription($tone);
         $limitNote = $withMediaLimit
-            ? 'Объём текста body строго до 850–900 символов (пост с фото, лимит подписи Telegram 1024).'
-            : 'Оптимальный объём текста body — 400–1200 символов.';
+            ? 'Объём текста BODY строго до 850–900 символов (пост с фото, лимит подписи Telegram 1024).'
+            : 'Оптимальный объём текста BODY — 400–1200 символов.';
 
         $system = <<<PROMPT
 Ты — SMM-редактор на русском языке. Пиши в стиле: {$toneDesc}.
 {$limitNote}
 Используй аккуратное форматирование Markdown: **жирный** для акцентов, *курсив* для деталей.
-Не добавляй лишних пояснений вне JSON.
-Верни ответ СТРОГО в формате JSON без markdown-обёрток:
-{"title": "Короткий цепляющий заголовок", "body": "Текст поста с абзацами"}
+Не используй JSON и не оборачивай ответ в тройные кавычки.
+Ответь СТРОГО в таком текстовом формате:
+TITLE: Короткий цепляющий заголовок в одну строку
+BODY:
+Текст поста с абзацами и Markdown-разметкой
 PROMPT;
 
         $raw = $this->chat($system, "Тема поста: {$topic}", 0.75, 800);
-        $parsed = $this->parseGeneratedJson($raw);
 
-        if ($parsed !== null) {
-            return $parsed;
-        }
-
-        return [
-            'title' => Str::limit(trim($topic), 80, ''),
-            'body' => trim($raw),
-        ];
+        return $this->parseGeneratedPost($raw, $topic);
     }
 
     public function improveText(string $text, string $tone = 'friendly'): string
@@ -212,26 +206,85 @@ PROMPT;
     }
 
     /**
-     * @return array{title: string, body: string}|null
+     * Надёжно разбирает ответ GigaChat в пару ['title' => ..., 'body' => ...].
+     *
+     * @return array{title: string, body: string}
      */
-    private function parseGeneratedJson(string $raw): ?array
+    public function parseGeneratedPost(string $raw, string $fallbackTopic = ''): array
     {
-        $clean = trim($raw);
-        if (preg_match('/```(?:json)?\s*(\{.*?\})\s*```/is', $clean, $m)) {
-            $clean = $m[1];
-        } elseif (preg_match('/(\{.*\})/s', $clean, $m)) {
-            $clean = $m[1];
+        $cleaned = trim(str_replace(["\r\n", "\r"], "\n", $raw));
+
+        // 1. Снимаем внешние code-fence обёртки (```json ... ``` или ``` ... ```)
+        if (preg_match('/^```[a-zA-Z0-9_-]*\s*\n(.*?)\n?```\s*$/su', $cleaned, $m)) {
+            $cleaned = trim($m[1]);
         }
 
-        $decoded = json_decode($clean, true);
-        if (! is_array($decoded) || ! isset($decoded['body'])) {
-            return null;
+        // 2. Предпочитаемый текстовый формат TITLE:/BODY: (или русский Заголовок:/Текст:)
+        if (preg_match(
+            '/^\s*(?:\*{0,2})(?:TITLE|Заголовок)(?:\*{0,2})\s*:\s*(.+?)\s*\n+\s*(?:\*{0,2})(?:BODY|Текст)(?:\*{0,2})\s*:\s*\n?(.*)$/isu',
+            $cleaned,
+            $m
+        )) {
+            return [
+                'title' => trim($m[1]),
+                'body' => trim($m[2]),
+            ];
+        }
+
+        // 3. Fallback, если модель всё равно вернула JSON (включая битый JSON с неэкранированными \n)
+        $jsonCandidate = $cleaned;
+        if (! str_starts_with($jsonCandidate, '{') && preg_match('/(\{.*\})/su', $cleaned, $m)) {
+            $jsonCandidate = $m[1];
+        }
+
+        if (str_starts_with($jsonCandidate, '{')) {
+            $decoded = json_decode($jsonCandidate, true);
+            if (is_array($decoded) && isset($decoded['body'])) {
+                return [
+                    'title' => trim((string) ($decoded['title'] ?? '')),
+                    'body' => trim((string) $decoded['body']),
+                ];
+            }
+
+            if (preg_match('/"title"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"\s*,\s*"body"\s*:\s*"(.*)"\s*\}\s*$/su', $jsonCandidate, $m)) {
+                return [
+                    'title' => trim($this->unescapeJsonFragment($m[1])),
+                    'body' => trim($this->unescapeJsonFragment($m[2])),
+                ];
+            }
+        }
+
+        // 4. Крайний fallback: обычный текст без меток (не подставляем промпт в title!)
+        $lines = preg_split('/\n+/u', $cleaned, 2) ?: [$cleaned];
+        if (count($lines) === 2) {
+            $firstLine = trim($lines[0]);
+            $rest = trim($lines[1]);
+            $strippedFirst = trim((string) preg_replace('/^[#*\s]+/u', '', $firstLine));
+            $strippedFirst = trim($strippedFirst, "* \t");
+
+            if ($strippedFirst !== '' && mb_strlen($strippedFirst, 'UTF-8') <= 120 && $rest !== '') {
+                return [
+                    'title' => $strippedFirst,
+                    'body' => $rest,
+                ];
+            }
         }
 
         return [
-            'title' => trim((string) ($decoded['title'] ?? '')),
-            'body' => trim((string) $decoded['body']),
+            'title' => '',
+            'body' => $cleaned,
         ];
+    }
+
+    private function unescapeJsonFragment(string $value): string
+    {
+        return strtr($value, [
+            '\\"' => '"',
+            '\\n' => "\n",
+            '\\r' => '',
+            '\\t' => "\t",
+            '\\\\' => '\\',
+        ]);
     }
 
     private function toneDescription(string $tone): string
