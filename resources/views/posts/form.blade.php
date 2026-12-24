@@ -573,8 +573,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 aiUndoBtn?.classList.remove('d-none');
 
                 if (action === 'generate') {
-                    if (titleInput && data.title) {
-                        titleInput.value = data.title;
+                    if (titleInput && typeof data.title === 'string' && data.title.trim() !== '') {
+                        titleInput.value = data.title.trim();
                         titleInput.dispatchEvent(new Event('input', { bubbles: true }));
                     }
                     bodyInput.value = data.body || '';
