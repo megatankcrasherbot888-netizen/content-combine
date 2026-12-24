@@ -197,4 +197,45 @@ class GigaChatAssistantTest extends TestCase
         $health->assertJsonPath('checks.gigachat.mode', 'configured');
         $this->assertStringNotContainsString('SUPER_SECRET_GIGA_KEY_123', (string) $health->getContent());
     }
+
+    public function test_parse_generated_post_handles_title_body_labels_and_multiline_paragraphs(): void
+    {
+        $service = app(GigaChatService::class);
+
+        $raw = "TITLE: Новый запуск платформы 🚀\nBODY:\nПервый абзац с **жирным** текстом.\n\nВторой абзац с *курсивом* и деталями! ✨";
+        $parsed = $service->parseGeneratedPost($raw, 'Исходный промпт');
+
+        $this->assertSame('Новый запуск платформы 🚀', $parsed['title']);
+        $this->assertSame("Первый абзац с **жирным** текстом.\n\nВторой абзац с *курсивом* и деталями! ✨", $parsed['body']);
+
+        $ruRaw = "Заголовок: Пост по-русски\nТекст:\nСтрока 1\nСтрока 2";
+        $ruParsed = $service->parseGeneratedPost($ruRaw, 'Исходный промпт');
+
+        $this->assertSame('Пост по-русски', $ruParsed['title']);
+        $this->assertSame("Строка 1\nСтрока 2", $ruParsed['body']);
+    }
+
+    public function test_parse_generated_post_recovers_from_broken_json_with_unescaped_newlines(): void
+    {
+        $service = app(GigaChatService::class);
+
+        $brokenJson = <<<'TEXT'
+{"title": "Чай против кофе ☕", "body": "Первый абзац про **бодрость**.
+
+Второй абзац про *спокойствие* и \"вкус\".
+Третья строка."}
+TEXT;
+
+        $parsed = $service->parseGeneratedPost($brokenJson, 'напиши пост про чай против кофе');
+
+        $this->assertSame('Чай против кофе ☕', $parsed['title']);
+        $this->assertStringNotContainsString('{"title":', $parsed['body']);
+        $this->assertStringNotContainsString('напиши пост про чай', $parsed['title']);
+        $this->assertStringContainsString("Первый абзац про **бодрость**.\n\nВторой абзац про *спокойствие* и \"вкус\".\nТретья строка.", $parsed['body']);
+
+        // Крайний fallback на одиночную строку — не затирает заголовок промптом
+        $plainSingle = $service->parseGeneratedPost('Просто одна длинная строка без заголовка и меток.', 'мой промпт');
+        $this->assertSame('', $plainSingle['title']);
+        $this->assertSame('Просто одна длинная строка без заголовка и меток.', $plainSingle['body']);
+    }
 }
