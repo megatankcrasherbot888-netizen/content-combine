@@ -9,6 +9,7 @@ use App\Integrations\Services\ContentAdaptationService;
 use App\Models\Channel;
 use App\Models\Post;
 use App\Models\PostTarget;
+use App\Services\TextFormattingService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
@@ -20,8 +21,14 @@ use Throwable;
 class WordPressPublisher implements PlatformPublisherInterface
 {
     public function __construct(
-        private readonly ContentAdaptationService $adaptation
+        private readonly ContentAdaptationService $adaptation,
+        private readonly ?TextFormattingService $formatter = null
     ) {}
+
+    private function formatter(): TextFormattingService
+    {
+        return $this->formatter ?? app(TextFormattingService::class);
+    }
 
     public function platform(): string
     {
@@ -62,8 +69,9 @@ class WordPressPublisher implements PlatformPublisherInterface
             return PublishResult::fail('Не заданы учётные данные WordPress (site_url, username, app_password).');
         }
 
-        $body = $target->adapted_body
+        $rawBody = $target->adapted_body
             ?: $this->adaptation->adaptForPlatform($post->body, 'wordpress', $post->media->isNotEmpty());
+        $body = $this->formatter()->toHtml($rawBody);
         $title = $post->title ?: Str::limit(trim(strip_tags($body)), 80);
 
         $featuredMediaId = null;
@@ -141,8 +149,9 @@ class WordPressPublisher implements PlatformPublisherInterface
             return PublishResult::fail('Не заданы учётные данные WordPress (site_url, username, app_password).');
         }
 
-        $body = $target->adapted_body
+        $rawBody = $target->adapted_body
             ?: $this->adaptation->adaptForPlatform($post->body, 'wordpress', $post->media->isNotEmpty());
+        $body = $this->formatter()->toHtml($rawBody);
         $title = $post->title ?: Str::limit(trim(strip_tags($body)), 80);
 
         try {
