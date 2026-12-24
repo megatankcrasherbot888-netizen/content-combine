@@ -51,4 +51,11 @@ return [
         'api_version' => env('VK_API_VERSION', '5.199'),
     ],
 
+    'gigachat' => [
+        'auth_key' => env('GIGACHAT_AUTH_KEY'),
+        'scope' => env('GIGACHAT_SCOPE', 'GIGACHAT_API_PERS'),
+        'model' => env('GIGACHAT_MODEL', 'GigaChat'),
+        'verify_ssl' => filter_var(env('GIGACHAT_VERIFY_SSL', false), FILTER_VALIDATE_BOOL),
+    ],
+
 ];
