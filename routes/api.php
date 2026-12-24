@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AiAssistantController;
 use App\Http\Controllers\Api\SwaggerController;
 use App\Http\Controllers\Api\V1\AnalyticsApiController;
 use App\Http\Controllers\Api\V1\ChannelApiController;
@@ -26,4 +27,5 @@ Route::prefix('v1')->middleware('auth.api_token')->group(function (): void {
 
     Route::get('/analytics/summary', [AnalyticsApiController::class, 'summary']);
     Route::get('/dlq', [DlqApiController::class, 'index']);
+    Route::post('/ai/assist', [AiAssistantController::class, 'assist']);
 });

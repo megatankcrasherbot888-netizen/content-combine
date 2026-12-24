@@ -239,6 +239,37 @@ class SwaggerController extends Controller
                         ],
                     ],
                 ],
+                '/api/v1/ai/assist' => [
+                    'post' => [
+                        'tags' => ['AI'],
+                        'summary' => 'AI-ассистент GigaChat (генерация, улучшение, сжатие под медиа, хештеги)',
+                        'security' => [['bearerAuth' => []]],
+                        'requestBody' => [
+                            'required' => true,
+                            'content' => [
+                                'application/json' => [
+                                    'schema' => [
+                                        'type' => 'object',
+                                        'required' => ['action'],
+                                        'properties' => [
+                                            'action' => ['type' => 'string', 'enum' => ['generate', 'improve', 'compress', 'hashtags'], 'example' => 'generate'],
+                                            'prompt' => ['type' => 'string', 'nullable' => true, 'example' => 'Анонс нового обновления'],
+                                            'text' => ['type' => 'string', 'nullable' => true, 'example' => 'Черновик поста'],
+                                            'tone' => ['type' => 'string', 'enum' => ['friendly', 'informative', 'official'], 'example' => 'friendly'],
+                                            'has_media' => ['type' => 'boolean', 'example' => false],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                        'responses' => [
+                            '200' => ['description' => 'Успешный ответ GigaChat'],
+                            '401' => ['description' => 'Unauthenticated'],
+                            '422' => ['description' => 'Ошибка валидации'],
+                            '503' => ['description' => 'GigaChat не настроен или недоступен'],
+                        ],
+                    ],
+                ],
             ],
         ];
 
