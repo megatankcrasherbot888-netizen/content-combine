@@ -142,10 +142,10 @@ class ContentAdaptationService
     private function adaptTelegram(string $normalizedBody, string $trimmedTitle, int $limit, bool $truncate): string
     {
         $formatter = $this->formatter();
-        $bodyRaw = trim($normalizedBody);
+        $bodyRaw = $this->prepareTelegramSource($normalizedBody);
 
         if ($trimmedTitle === '') {
-            $htmlBody = $formatter->toTelegramHtml($bodyRaw);
+            $htmlBody = $this->renderTelegramWithAllowedTags($bodyRaw, $formatter);
             if (! $truncate || mb_strlen($htmlBody, 'UTF-8') <= $limit) {
                 return $htmlBody;
             }
@@ -156,7 +156,7 @@ class ContentAdaptationService
         $escapedTitle = htmlspecialchars($trimmedTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $titleBlock = "<b>{$escapedTitle}</b>";
         $prefix = $bodyRaw !== '' ? "{$titleBlock}\n\n" : $titleBlock;
-        $htmlBody = $bodyRaw !== '' ? $formatter->toTelegramHtml($bodyRaw) : '';
+        $htmlBody = $bodyRaw !== '' ? $this->renderTelegramWithAllowedTags($bodyRaw, $formatter) : '';
         $combined = $prefix.$htmlBody;
 
         if (! $truncate || mb_strlen($combined, 'UTF-8') <= $limit) {
@@ -175,13 +175,46 @@ class ContentAdaptationService
         return $this->truncateWithEllipsis($plainCombined, $limit);
     }
 
+    private function prepareTelegramSource(string $text): string
+    {
+        $text = preg_replace('/<(script|style)\b[^>]*>.*?<\/\1>/is', '', $text) ?? $text;
+        $text = preg_replace('/<\/?(p|div|br)\s*\/?>/i', "\n", $text) ?? $text;
+        $text = preg_replace("/\n{3,}/", "\n\n", $text) ?? $text;
+
+        return trim($text);
+    }
+
+    private function renderTelegramWithAllowedTags(string $text, TextFormattingService $formatter): string
+    {
+        // Временно защищаем допустимые Telegram HTML-теги, если они уже были в тексте
+        $protected = [];
+        $masked = preg_replace_callback(
+            '/<(\/?(?:b|strong|i|em|u|s|code|pre)|a(?:\s+href="[^"]*")?|\/a)>/i',
+            function (array $m) use (&$protected): string {
+                $token = "\x00TG_TAG_".count($protected)."\x00";
+                $protected[$token] = $m[0];
+
+                return $token;
+            },
+            $text
+        ) ?? $text;
+
+        $rendered = $formatter->toTelegramHtml($masked);
+
+        foreach ($protected as $token => $tag) {
+            $rendered = str_replace($token, $tag, $rendered);
+        }
+
+        return $rendered;
+    }
+
     private function truncateTelegramBody(string $markdownBody, int $limit): string
     {
         $formatter = $this->formatter();
         $budget = $limit;
 
         for ($i = 0; $i < 6 && $budget > 1; $i++) {
-            $candidateMd = $formatter->truncateMarkdown($markdownBody, $budget);
+            $candidateMd = $formatter->truncateMarkdown(strip_tags($markdownBody), $budget);
             $candidateHtml = $formatter->toTelegramHtml($candidateMd);
 
             if (mb_strlen($candidateHtml, 'UTF-8') <= $limit) {
@@ -192,7 +225,7 @@ class ContentAdaptationService
             $budget = max(1, $budget - max(1, $overflow));
         }
 
-        $plain = $formatter->toPlainText($markdownBody);
+        $plain = $formatter->toPlainText(strip_tags($markdownBody));
 
         return htmlspecialchars($this->truncateWithEllipsis($plain, $limit), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
