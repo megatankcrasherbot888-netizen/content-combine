@@ -4,11 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\PostMetric;
 use App\Models\PostTarget;
+use App\Services\GigaChatService;
 use App\Services\MetricsCollectionService;
+use App\Services\TextFormattingService;
 use App\Services\TimezoneService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
+use Throwable;
 
 class AnalyticsController extends Controller
 {
@@ -164,5 +169,98 @@ class AnalyticsController extends Controller
         }
 
         return back()->with('status', "Сбор метрик запущен в фоне для публикаций: {$queued}. Обновите страницу через несколько секунд.");
+    }
+
+    public function aiInsights(
+        Request $request,
+        GigaChatService $gigaChat,
+        TextFormattingService $formatter
+    ): JsonResponse {
+        if (! $gigaChat->isConfigured()) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'GigaChat не настроен: добавьте GIGACHAT_AUTH_KEY в .env.',
+            ], 503);
+        }
+
+        $user = $request->user();
+        $days = (int) $request->input('days', 30);
+        if (! in_array($days, [7, 30, 90], true)) {
+            $days = 30;
+        }
+
+        $channelFilter = $request->input('channel_id');
+        $channelId = is_numeric($channelFilter) ? (int) $channelFilter : null;
+        $sinceUtc = now('UTC')->subDays($days);
+
+        $targetsQuery = PostTarget::query()
+            ->where('status', 'published')
+            ->whereHas('post', fn ($q) => $q->where('user_id', $user->id))
+            ->where(function ($q) use ($sinceUtc): void {
+                $q->where('published_at', '>=', $sinceUtc)
+                    ->orWhere(function ($q2) use ($sinceUtc): void {
+                        $q2->whereNull('published_at')
+                            ->where('updated_at', '>=', $sinceUtc);
+                    });
+            })
+            ->with(['post', 'channel', 'latestMetric']);
+
+        if ($channelId !== null && $user->channels()->where('id', $channelId)->exists()) {
+            $targetsQuery->where('channel_id', $channelId);
+        }
+
+        $targets = $targetsQuery->get();
+        $totalViews = 0;
+        $totalEngagement = 0;
+        $byPlatform = [];
+        $ranked = [];
+
+        foreach ($targets as $target) {
+            $m = $target->latestMetric;
+            $platform = $target->channel?->platform ?? 'unknown';
+            $views = $m?->views ?? 0;
+            $eng = $m ? ($m->likes + $m->reposts + $m->comments) : 0;
+
+            $totalViews += $views;
+            $totalEngagement += $eng;
+            $byPlatform[$platform] = ($byPlatform[$platform] ?? ['posts' => 0, 'views' => 0, 'engagement' => 0]);
+            $byPlatform[$platform]['posts']++;
+            $byPlatform[$platform]['views'] += $views;
+            $byPlatform[$platform]['engagement'] += $eng;
+
+            $ranked[] = [
+                'title' => $target->post?->title ?: Str::limit(strip_tags((string) $target->post?->body), 50),
+                'platform' => $platform,
+                'views' => $views,
+                'engagement' => $eng,
+                'subscribers' => $m?->subscribers_count,
+            ];
+        }
+
+        usort($ranked, static fn (array $a, array $b): int => $b['views'] <=> $a['views']);
+
+        $summary = [
+            'period_days' => $days,
+            'published_targets' => $targets->count(),
+            'total_views' => $totalViews,
+            'total_engagement' => $totalEngagement,
+            'by_platform' => $byPlatform,
+            'top_posts' => array_slice($ranked, 0, 5),
+        ];
+
+        try {
+            $insights = $gigaChat->analyzeMetrics($summary);
+
+            return response()->json([
+                'ok' => true,
+                'insights' => $insights,
+                'insights_html' => $formatter->toHtml($insights),
+            ]);
+        } catch (Throwable $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 503);
+        }
     }
 }

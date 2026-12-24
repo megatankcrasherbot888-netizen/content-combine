@@ -23,6 +23,7 @@ class HealthCheckService
         $minio = $this->checkMinio();
         $queues = $this->checkQueues();
         $telegramProxy = $this->checkTelegramProxy();
+        $gigachat = $this->checkGigaChat();
 
         $allCriticalHealthy = $postgres['status'] === 'ok'
             && $redis['status'] === 'ok'
@@ -45,6 +46,7 @@ class HealthCheckService
                 'minio' => $minio,
                 'queues' => $queues,
                 'telegram_proxy' => $telegramProxy,
+                'gigachat' => $gigachat,
             ],
         ];
     }
@@ -183,6 +185,23 @@ class HealthCheckService
             'message' => $configured
                 ? 'Запросы Telegram идут через настроенный прокси'
                 : 'Прямое подключение к Telegram API (без прокси)',
+        ];
+    }
+
+    /**
+     * @return array{status: string, mode: string, message: string}
+     */
+    private function checkGigaChat(): array
+    {
+        $key = config('services.gigachat.auth_key');
+        $configured = is_string($key) && trim($key) !== '';
+
+        return [
+            'status' => $configured ? 'ok' : 'warning',
+            'mode' => $configured ? 'configured' : 'not_configured',
+            'message' => $configured
+                ? 'Ключ GigaChat настроен ('.config('services.gigachat.scope', 'GIGACHAT_API_PERS').')'
+                : 'GIGACHAT_AUTH_KEY не задан — AI-ассистент отключён',
         ];
     }
 
